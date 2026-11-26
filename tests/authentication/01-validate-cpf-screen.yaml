@@ -1,0 +1,17 @@
+appId: com.brapp.work
+tags:
+  - authentication
+  - smoke
+---
+# Inicialização dos seletores mapeados em JavaScript
+- runFlow: ../../subflows/load-pages.yaml
+
+# Execução do subflow de inicialização e navegação até a tela de CPF
+- runFlow: ../../subflows/navigate-to-cpf.yaml
+
+# Asserção 1: Validação do campo de entrada de CPF pelo resource-id mapeado
+- assertVisible:
+    id: ${output.authentication.cpfInput}
+
+# Asserção 2: Validação da presença do botão Continuar mapeado
+- assertVisible: ${output.authentication.continueButton}

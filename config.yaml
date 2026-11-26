@@ -1,0 +1,7 @@
+# Configuração do Workspace Maestro
+# Centraliza o diretório de evidências e a descoberta recursiva dos testes
+
+testOutputDir: artifacts/results
+
+flows:
+  - "tests/**"

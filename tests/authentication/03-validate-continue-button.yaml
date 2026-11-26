@@ -1,0 +1,78 @@
+appId: com.brapp.work
+tags:
+  - authentication
+---
+# Inicialização dos seletores mapeados em JavaScript
+- runFlow: ../../subflows/load-pages.yaml
+
+# Execução do subflow de inicialização e navegação até a tela de CPF
+- runFlow: ../../subflows/navigate-to-cpf.yaml
+
+# ==============================================================================
+# Condição 1: Campo inicialmente vazio -> Botão Continuar desabilitado
+# ==============================================================================
+# Confirmação da presença do campo pelo Page Object
+- assertVisible:
+    id: ${output.authentication.cpfInput}
+
+# Confirmação estrita de estado vazio (ausência de qualquer caractere textual)
+- assertNotVisible:
+    id: ${output.authentication.cpfInput}
+    text: '.+'
+
+# Validação do container interativo do botão Continuar como desabilitado
+- assertVisible:
+    text: ${output.authentication.continueButton}
+    enabled: false
+
+# ==============================================================================
+# Condição 2: Campo preenchido com 1 dígito -> Botão Continuar desabilitado
+# ==============================================================================
+- tapOn:
+    id: ${output.authentication.cpfInput}
+- inputText: '1'
+
+# Validação estrita de que o campo contém exatamente 1 dígito
+- assertVisible:
+    id: ${output.authentication.cpfInput}
+    text: '^1$'
+
+# Validação do botão Continuar desabilitado
+- assertVisible:
+    text: ${output.authentication.continueButton}
+    enabled: false
+
+# ==============================================================================
+# Condição 3: Campo preenchido com 10 dígitos -> Botão Continuar desabilitado
+# ==============================================================================
+- eraseText
+- inputText: '1111111111'
+
+# Validação estrita dos 10 dígitos considerando a máscara intermediária do aplicativo
+- assertVisible:
+    id: ${output.authentication.cpfInput}
+    text: '^111\.111\.111-1$'
+
+# Validação do botão Continuar desabilitado
+- assertVisible:
+    text: ${output.authentication.continueButton}
+    enabled: false
+
+# ==============================================================================
+# Condição 4: Campo novamente vazio após limpeza -> Botão Continuar desabilitado
+# ==============================================================================
+- eraseText
+
+# Confirmação positiva da presença do campo
+- assertVisible:
+    id: ${output.authentication.cpfInput}
+
+# Confirmação estrita de ausência de qualquer caractere textual pós-limpeza
+- assertNotVisible:
+    id: ${output.authentication.cpfInput}
+    text: '.+'
+
+# Validação do botão Continuar desabilitado
+- assertVisible:
+    text: ${output.authentication.continueButton}
+    enabled: false

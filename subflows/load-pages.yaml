@@ -1,0 +1,6 @@
+appId: com.brapp.work
+---
+# Subflow: Carregador centralizado de Page Objects
+# Disponibiliza os seletores mapeados em JavaScript no escopo global do Maestro
+- runScript: ../pages/onboarding.js
+- runScript: ../pages/authentication.js

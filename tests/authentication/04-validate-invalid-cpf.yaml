@@ -1,0 +1,47 @@
+appId: com.brapp.work
+tags:
+  - authentication
+---
+# Inicialização dos seletores mapeados em JavaScript
+- runFlow: ../../subflows/load-pages.yaml
+
+# Geração dinâmica da massa de teste de CPF matematicamente inválido
+- runScript: ../../utils/cpf-generator.js
+
+# Execução do subflow de inicialização e navegação até a tela de CPF
+- runFlow: ../../subflows/navigate-to-cpf.yaml
+
+# Passo 1: Confirmação da presença do campo de CPF via Page Object
+- assertVisible:
+    id: ${output.authentication.cpfInput}
+
+# Passo 2: Foco no campo e preenchimento com o CPF inválido gerado dinamicamente
+- tapOn:
+    id: ${output.authentication.cpfInput}
+- inputText: ${output.testData.invalidCpfRaw}
+
+# Passo 3: Validação estrita do preenchimento e da máscara gerada no campo
+- assertVisible:
+    id: ${output.authentication.cpfInput}
+    text: ${output.testData.invalidCpfRegex}
+
+# Passo 4: Validações pré-blur (antes da perda de foco)
+# 4.1: O botão Continuar deve permanecer desabilitado
+- assertVisible:
+    text: ${output.authentication.continueButton}
+    enabled: false
+
+# 4.2: A mensagem de erro de CPF inválido ainda NÃO deve estar visível
+- assertNotVisible: ${output.authentication.cpfError}
+
+# Passo 5: Provocar a perda de foco tocando no rótulo não interativo 'CPF'
+- tapOn: ${output.authentication.cpfLabel}
+
+# Passo 6: Validações pós-blur (após a perda de foco)
+# 6.1: A mensagem de erro de CPF inválido DEVE estar visível
+- assertVisible: ${output.authentication.cpfError}
+
+# 6.2: O botão Continuar DEVE permanecer desabilitado
+- assertVisible:
+    text: ${output.authentication.continueButton}
+    enabled: false

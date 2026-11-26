@@ -1,0 +1,56 @@
+appId: com.brapp.work
+tags:
+  - authentication
+---
+# Inicialização dos seletores mapeados em JavaScript
+- runFlow: ../../subflows/load-pages.yaml
+
+# Execução do subflow de navegação até a tela de senha utilizando TEST_CPF
+- runFlow: ../../subflows/navigate-to-password.yaml
+
+# ==============================================================================
+# Passo 1: Confirmação da presença do campo de senha via Page Object
+# ==============================================================================
+- assertVisible:
+    id: ${output.authentication.passwordInput}
+
+# ==============================================================================
+# Passo 2: Limpeza preventiva, confirmação de campo vazio e preenchimento da senha válida
+# ==============================================================================
+- tapOn:
+    id: ${output.authentication.passwordInput}
+- eraseText
+- assertNotVisible:
+    id: ${output.authentication.passwordInput}
+    text: '.+'
+
+- inputText: ${TEST_PASSWORD}
+
+# ==============================================================================
+# Passo 3: Confirmação de que o botão Continuar está habilitado para submissão
+# ==============================================================================
+- assertVisible: ${output.authentication.continueButton}
+- assertNotVisible:
+    text: ${output.authentication.continueButton}
+    enabled: false
+
+# ==============================================================================
+# Passo 4: Acionamento da autenticação
+# ==============================================================================
+- tapOn: ${output.authentication.continueButton}
+
+# ==============================================================================
+# Passo 5: Validação positiva de elementos da etapa pós-autenticação comprovados na hierarquia
+# ==============================================================================
+- extendedWaitUntil:
+    visible: ${output.authentication.twoFactorTitle}
+    timeout: 20000
+
+- assertVisible: ${output.authentication.twoFactorTitle}
+- assertVisible: ${output.authentication.twoFactorOptionSms}
+- assertVisible: ${output.authentication.twoFactorOptionEmail}
+
+# ==============================================================================
+# Passo 6: Cancelamento da etapa para encerramento seguro e idempotência nas reexecuções
+# ==============================================================================
+- tapOn: ${output.authentication.twoFactorCancelButton}

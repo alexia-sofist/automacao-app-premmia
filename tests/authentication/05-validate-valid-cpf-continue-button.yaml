@@ -1,0 +1,73 @@
+appId: com.brapp.work
+tags:
+  - authentication
+---
+# Inicialização dos seletores mapeados em JavaScript
+- runFlow: ../../subflows/load-pages.yaml
+
+# Geração dinâmica da massa de teste (CPF válido e inválido)
+- runScript: ../../utils/cpf-generator.js
+
+# Execução do subflow de inicialização e navegação até a tela de CPF
+- runFlow: ../../subflows/navigate-to-cpf.yaml
+
+# ==============================================================================
+# Passo 1: Confirmação do estado inicial (campo vazio e botão desabilitado)
+# ==============================================================================
+# Confirmação da presença do campo e validação de estado vazio
+- assertVisible:
+    id: ${output.authentication.cpfInput}
+
+- assertNotVisible:
+    id: ${output.authentication.cpfInput}
+    text: '.+'
+
+# Confirmação da presença do botão e validação do container como desabilitado
+- assertVisible: ${output.authentication.continueButton}
+- assertVisible:
+    text: ${output.authentication.continueButton}
+    enabled: false
+
+# ==============================================================================
+# Passo 2: Foco no campo e preenchimento com o CPF matematicamente válido
+# ==============================================================================
+- tapOn:
+    id: ${output.authentication.cpfInput}
+- inputText: ${output.testData.validCpfRaw}
+
+# ==============================================================================
+# Passo 3: Validação estrita do conteúdo e da máscara aplicada no campo
+# ==============================================================================
+- assertVisible:
+    id: ${output.authentication.cpfInput}
+    text: ${output.testData.validCpfRegex}
+
+# ==============================================================================
+# Passo 4: Validação do botão Continuar habilitado (pré-blur)
+# ==============================================================================
+# 4.1: Confirmação positiva da presença do botão na tela
+- assertVisible: ${output.authentication.continueButton}
+
+# 4.2: Confirmação de que o container não se encontra mais desabilitado
+- assertNotVisible:
+    text: ${output.authentication.continueButton}
+    enabled: false
+
+# ==============================================================================
+# Passo 5: Provocar a perda de foco tocando no rótulo não interativo 'CPF'
+# ==============================================================================
+- tapOn: ${output.authentication.cpfLabel}
+
+# ==============================================================================
+# Passo 6: Validações pós-blur
+# ==============================================================================
+# 6.1: Confirmação de que nenhuma mensagem de erro de CPF inválido foi apresentada
+- assertNotVisible: ${output.authentication.cpfError}
+
+# 6.2: Confirmação positiva da presença do botão Continuar
+- assertVisible: ${output.authentication.continueButton}
+
+# 6.3: Confirmação de que o botão Continuar permanece habilitado pós-blur
+- assertNotVisible:
+    text: ${output.authentication.continueButton}
+    enabled: false

@@ -1,0 +1,22 @@
+# Maestro test artifacts and results
+artifacts/results/
+artifacts/hierarchy/
+.maestro/
+*.log
+logs/
+screenshots/
+screen-hierarchy/
+
+# System & IDE files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Sensitive data and environment files
+.env
+*.env
+.env.*
+!.env.example
+*.pem
+*.key

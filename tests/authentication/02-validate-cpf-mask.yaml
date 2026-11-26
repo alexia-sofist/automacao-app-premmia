@@ -1,0 +1,37 @@
+appId: com.brapp.work
+tags:
+  - authentication
+---
+# Inicialização dos seletores mapeados em JavaScript
+- runFlow: ../../subflows/load-pages.yaml
+
+# Execução do subflow de inicialização e navegação até a tela de CPF
+- runFlow: ../../subflows/navigate-to-cpf.yaml
+
+# Passo 1: Confirmação da presença do campo de CPF via Page Object
+- assertVisible:
+    id: ${output.authentication.cpfInput}
+
+# Passo 2: Foco no campo e preenchimento com massa numérica fictícia
+- tapOn:
+    id: ${output.authentication.cpfInput}
+- inputText: '11111111111'
+
+# Passo 3: Validação da aplicação exata da máscara esperada no campo mapeado
+# Utiliza âncoras (^ e $) e escape de pontos (\.) para validação estrita via regex
+- assertVisible:
+    id: ${output.authentication.cpfInput}
+    text: '^111\.111\.111-11$'
+
+# Passo 4: Limpeza do campo de CPF
+- eraseText
+
+# Passo 5: Validação da integridade e do estado vazio do campo
+# 5.1: Confirmação positiva da presença do campo pelo Page Object
+- assertVisible:
+    id: ${output.authentication.cpfInput}
+
+# 5.2: Confirmação estrita de ausência de qualquer conteúdo textual (.+) no elemento mapeado
+- assertNotVisible:
+    id: ${output.authentication.cpfInput}
+    text: '.+'

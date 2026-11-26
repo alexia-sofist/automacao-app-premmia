@@ -1,0 +1,22 @@
+appId: com.brapp.work
+---
+# Subflow: Navegação até a tela de identificação por CPF
+# Encapsula a inicialização e a transição a partir do onboarding
+
+# Passo 1: Inicialização do aplicativo preservando o estado existente
+- launchApp:
+    clearState: false
+
+# Passo 2: Aguardar carregamento da tela inicial (botão "Vamos começar?")
+- extendedWaitUntil:
+    visible: ${output.onboarding.welcomeButton}
+    timeout: 15000
+
+# Passo 3: Interação para avançar à identificação
+- tapOn: ${output.onboarding.welcomeButton}
+
+# Passo 4: Aguardar transição para a tela de CPF
+- extendedWaitUntil:
+    visible:
+      id: ${output.authentication.cpfInput}
+    timeout: 15000
