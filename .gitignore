@@ -6,6 +6,7 @@ artifacts/hierarchy/
 logs/
 screenshots/
 screen-hierarchy/
+exploration/
 
 # System & IDE files
 .DS_Store

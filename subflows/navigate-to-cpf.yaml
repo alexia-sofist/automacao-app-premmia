@@ -1,22 +1,71 @@
 appId: com.brapp.work
 ---
-# Subflow: Navegação até a tela de identificação por CPF
-# Encapsula a inicialização e a transição a partir do onboarding
+# Subflow: Navegação e isolamento de estado para a tela de CPF
+# Garante condições iniciais previsíveis, independência entre cenários e reutilização de estado
 
-# Passo 1: Inicialização do aplicativo preservando o estado existente
-- launchApp:
-    clearState: false
+# Passo 1: Inicialização estratégica do aplicativo
+# Se CLEAR_STATE for solicitado explicitamente via CLI (-e CLEAR_STATE=true), limpa o estado completo
+- runFlow:
+    when:
+      true: ${typeof CLEAR_STATE !== 'undefined' && CLEAR_STATE === 'true'}
+    commands:
+      - launchApp:
+          clearState: true
 
-# Passo 2: Aguardar carregamento da tela inicial (botão "Vamos começar?")
-- extendedWaitUntil:
-    visible: ${output.onboarding.welcomeButton}
-    timeout: 15000
+# Quando CLEAR_STATE não for exigido, preserva o processo e o estado do app para máxima eficiência
+- runFlow:
+    when:
+      true: ${typeof CLEAR_STATE === 'undefined' || CLEAR_STATE !== 'true'}
+    commands:
+      - launchApp:
+          clearState: false
+          stopApp: false
 
-# Passo 3: Interação para avançar à identificação
-- tapOn: ${output.onboarding.welcomeButton}
+# Passo 2: Recuperação e transições de tela quando necessário
+# Caso esteja na tela de onboarding/boas-vindas, avança tocando em 'Vamos começar?'
+- runFlow:
+    when:
+      visible: ${output.onboarding.welcomeButton}
+    commands:
+      - tapOn: ${output.onboarding.welcomeButton}
 
-# Passo 4: Aguardar transição para a tela de CPF
+# Caso esteja na tela de senha, retorna à tela de CPF via comando de navegação 'back'
+- runFlow:
+    when:
+      visible: ${output.authentication.passwordTitle}
+    commands:
+      - back
+
+# Caso haja modal de erro aberto (recuperação de estado de falha), fecha o modal e retorna
+- runFlow:
+    when:
+      visible: ${output.authentication.invalidPasswordModalButton}
+    commands:
+      - tapOn: ${output.authentication.invalidPasswordModalButton}
+      - back
+
+# Caso esteja na etapa de 2FA, cancela para retornar ao fluxo de autenticação
+- runFlow:
+    when:
+      visible: ${output.authentication.twoFactorCancelButton}
+    commands:
+      - tapOn: ${output.authentication.twoFactorCancelButton}
+
+# Passo 3: Confirmação estrita da chegada à tela de CPF
 - extendedWaitUntil:
     visible:
       id: ${output.authentication.cpfInput}
     timeout: 15000
+
+# Passo 4: Isolamento de estado da tela de CPF (condições iniciais limpas e previsíveis)
+# Se o campo contiver caracteres residuais de execuções anteriores, limpa o texto e desfaz o foco
+- runFlow:
+    when:
+      visible:
+        id: ${output.authentication.cpfInput}
+        text: '.+'
+    commands:
+      - tapOn:
+          id: ${output.authentication.cpfInput}
+      - eraseText
+      - tapOn: ${output.authentication.cpfLabel}

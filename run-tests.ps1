@@ -1,18 +1,134 @@
 param (
     [Parameter(Position = 0, Mandatory = $false)]
-    [string]$Target = "all"
+    [string]$Target = "all",
+
+    [Parameter(Mandatory = $false)]
+    [string]$Tag = "",
+
+    [Parameter(Mandatory = $false)]
+    [switch]$ClearState
 )
 
 $ProjectRoot = $PSScriptRoot
 $MaestroCmd = if (Test-Path "C:\maestro\maestro\bin\maestro.bat") { "C:\maestro\maestro\bin\maestro.bat" } else { "maestro" }
 
-# Resolucao do alvo (suporta 01 a 08 ou all)
-if ($Target -eq "all" -or $Target -eq "suite") {
+# Inspeciona recursivamente o conteudo de um fluxo e de seus subflows
+function Get-FlowContentWithSubflows {
+    param (
+        [string]$FilePath,
+        [System.Collections.Generic.HashSet[string]]$Visited = ([System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase))
+    )
+
+    if (-not (Test-Path $FilePath) -or $Visited.Contains($FilePath)) {
+        return ""
+    }
+    [void]$Visited.Add($FilePath)
+
+    $content = Get-Content $FilePath -Raw
+    $allContent = $content + "`n"
+
+    $dir = Split-Path $FilePath -Parent
+    $matchesList = [regex]::Matches($content, '(?m)^\s*(?:-\s*runFlow:|\bfile:)\s*([^\r\n#]+\.ya?ml)')
+    foreach ($m in $matchesList) {
+        $subPath = $m.Groups[1].Value.Trim()
+        $resolved = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine($dir, $subPath))
+        $allContent += Get-FlowContentWithSubflows -FilePath $resolved -Visited $Visited
+    }
+
+    return $allContent
+}
+
+$allTestFiles = Get-ChildItem -Path (Join-Path $ProjectRoot "tests") -Filter "*.yaml" -Recurse -File
+$extraArgs = @()
+
+# Parametrizacao estrategica de clearState (limpeza completa sob demanda)
+if ($ClearState) {
+    $extraArgs += @("-e", "CLEAR_STATE=true")
+} else {
+    $extraArgs += @("-e", "CLEAR_STATE=false")
+}
+
+if ($Tag) {
+    # --------------------------------------------------------------------------
+    # 1. Execucao por Tags (mecanismo nativo do Maestro: --include-tags)
+    # --------------------------------------------------------------------------
+    $knownTags = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($tf in $allTestFiles) {
+        $fileContent = Get-Content $tf.FullName -Raw
+        if ($fileContent -match '(?ms)^tags:\s*\r?\n(.*?)(?=^\s*---)') {
+            foreach ($line in ($matches[1] -split '\r?\n')) {
+                if ($line -match '^\s*-\s*([a-zA-Z0-9_\-]+)') {
+                    [void]$knownTags.Add($matches[1].Trim().ToLower())
+                }
+            }
+        }
+    }
+
+    $requestedTags = $Tag.Split(",") | ForEach-Object { $_.Trim().ToLower() } | Where-Object { $_ }
+    if ($requestedTags.Count -eq 0) {
+        Write-Host "[ERRO] Nenhuma tag valida foi informada no parametro -Tag." -ForegroundColor Red
+        exit 1
+    }
+
+    foreach ($t in $requestedTags) {
+        if (-not $knownTags.Contains($t)) {
+            Write-Host "[ERRO] Tag '$t' nao existe nos cenarios de teste." -ForegroundColor Red
+            Write-Host "Tags disponiveis: $(($knownTags | Sort-Object) -join ', ')" -ForegroundColor Yellow
+            exit 1
+        }
+    }
+
+    # Identifica os cenarios correspondentes as tags solicitadas
+    $matchingFiles = $allTestFiles | Where-Object {
+        $c = Get-Content $_.FullName -Raw
+        if ($c -match '(?ms)^tags:\s*\r?\n(.*?)(?=^\s*---)') {
+            $fileTags = ($matches[1] -split '\r?\n') | ForEach-Object {
+                if ($_ -match '^\s*-\s*([a-zA-Z0-9_\-]+)') { $matches[1].Trim().ToLower() }
+            } | Where-Object { $_ }
+
+            $hasMatch = $false
+            foreach ($rt in $requestedTags) {
+                if ($fileTags -contains $rt) {
+                    $hasMatch = $true
+                    break
+                }
+            }
+            $hasMatch
+        } else {
+            $false
+        }
+    }
+
+    if (-not $matchingFiles -or $matchingFiles.Count -eq 0) {
+        Write-Host "[ERRO] Nenhum cenario encontrado para a(s) tag(s): $Tag." -ForegroundColor Red
+        exit 1
+    }
+
+    # Rastreia dependencias de credenciais nos cenarios selecionados e seus subflows
+    $combinedContent = ($matchingFiles | ForEach-Object { Get-FlowContentWithSubflows -FilePath $_.FullName }) -join "`n"
+    $needsCpf = ($combinedContent -match 'TEST_CPF')
+    $needsPassword = ($combinedContent -match 'TEST_PASSWORD')
+
+    $normalizedTags = $requestedTags -join ','
+    $FlowPath = "."
+    $TargetName = "Execucao por Tag(s): $normalizedTags ($($matchingFiles.Count) cenario(s))"
+    $extraArgs += @("--include-tags=$normalizedTags")
+
+} elseif ($Target -eq "all" -or $Target -eq "suite") {
+    # --------------------------------------------------------------------------
+    # 2. Execucao da Suite Completa
+    # --------------------------------------------------------------------------
     $FlowPath = "."
     $TargetName = "Suite Completa (01 a 08)"
+    $needsCpf = $true
+    $needsPassword = $true
+
 } else {
+    # --------------------------------------------------------------------------
+    # 3. Execucao Individual por Identificador
+    # --------------------------------------------------------------------------
     $pattern = if ($Target -match '^\d+$') { "{0:D2}*.yaml" -f [int]$Target } else { "*$Target*.yaml" }
-    $file = Get-ChildItem -Path (Join-Path $ProjectRoot "tests") -Filter $pattern -Recurse -File | Select-Object -First 1
+    $file = $allTestFiles | Where-Object { $_.Name -like $pattern } | Select-Object -First 1
     if (-not $file) {
         Write-Host "[ERRO] Cenario '$Target' nao encontrado em tests/." -ForegroundColor Red
         Write-Host "Cenarios disponiveis: 01 a 08." -ForegroundColor Yellow
@@ -20,15 +136,13 @@ if ($Target -eq "all" -or $Target -eq "suite") {
     }
     $FlowPath = $file.FullName
     $TargetName = $file.BaseName
+
+    $combinedContent = Get-FlowContentWithSubflows -FilePath $FlowPath
+    $needsCpf = ($combinedContent -match 'TEST_CPF')
+    $needsPassword = ($combinedContent -match 'TEST_PASSWORD')
 }
 
-# Verificacao granular de credenciais necessarias
-$rawContent = if ($FlowPath -ne ".") { Get-Content $FlowPath -Raw } else { "" }
-$needsCpf = ($FlowPath -eq ".") -or ($rawContent -match 'TEST_CPF') -or ($rawContent -match 'navigate-to-password')
-$needsPassword = ($FlowPath -eq ".") -or ($rawContent -match 'TEST_PASSWORD')
-
-$extraArgs = @()
-
+# Verificacao e carregamento de credenciais necessarias sem expor valores
 if ($needsCpf -or $needsPassword) {
     $envFile = Join-Path $ProjectRoot ".env"
     if (-not (Test-Path $envFile)) {
