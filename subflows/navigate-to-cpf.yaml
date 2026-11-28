@@ -22,12 +22,36 @@ appId: com.brapp.work
           stopApp: false
 
 # Passo 2: Recuperação e transições de tela quando necessário
-# Caso esteja na tela de onboarding/boas-vindas, avança tocando em 'Vamos começar?'
+# Caso o modal de cancelamento do 2FA já esteja aberto no início, confirma a saída
 - runFlow:
     when:
-      visible: ${output.onboarding.welcomeButton}
+      visible: ${output.authentication.twoFactorCancelModalTitle}
     commands:
-      - tapOn: ${output.onboarding.welcomeButton}
+      - tapOn: ${output.authentication.twoFactorCancelModalConfirmButton}
+      - extendedWaitUntil:
+          visible: ${output.onboarding.welcomeButton}
+          timeout: 10000
+
+# Caso esteja na tela de confirmação de conta (2FA), cancela e confirma a saída no modal
+- runFlow:
+    when:
+      visible: ${output.authentication.twoFactorCancelButton}
+    commands:
+      - tapOn: ${output.authentication.twoFactorCancelButton}
+      - extendedWaitUntil:
+          visible: ${output.authentication.twoFactorCancelModalTitle}
+          timeout: 10000
+      - tapOn: ${output.authentication.twoFactorCancelModalConfirmButton}
+      - extendedWaitUntil:
+          visible: ${output.onboarding.welcomeButton}
+          timeout: 10000
+
+# Caso haja modal de erro aberto (recuperação de estado de falha), fecha o modal
+- runFlow:
+    when:
+      visible: ${output.authentication.invalidPasswordModalButton}
+    commands:
+      - tapOn: ${output.authentication.invalidPasswordModalButton}
 
 # Caso esteja na tela de senha, retorna à tela de CPF via comando de navegação 'back'
 - runFlow:
@@ -36,20 +60,12 @@ appId: com.brapp.work
     commands:
       - back
 
-# Caso haja modal de erro aberto (recuperação de estado de falha), fecha o modal e retorna
+# Caso esteja na tela de onboarding/boas-vindas (inicial ou pós-cancelamento de 2FA), avança tocando em 'Vamos começar?'
 - runFlow:
     when:
-      visible: ${output.authentication.invalidPasswordModalButton}
+      visible: ${output.onboarding.welcomeButton}
     commands:
-      - tapOn: ${output.authentication.invalidPasswordModalButton}
-      - back
-
-# Caso esteja na etapa de 2FA, cancela para retornar ao fluxo de autenticação
-- runFlow:
-    when:
-      visible: ${output.authentication.twoFactorCancelButton}
-    commands:
-      - tapOn: ${output.authentication.twoFactorCancelButton}
+      - tapOn: ${output.onboarding.welcomeButton}
 
 # Passo 3: Confirmação estrita da chegada à tela de CPF
 - extendedWaitUntil:

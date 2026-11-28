@@ -1,14 +1,16 @@
 # Status do Projeto — Maestro Mobile Automation POC (`com.brapp.work`)
 
-**Data de Atualização:** 26 de novembro de 2026  
-**Ambiente:** Windows 11 Pro  
-**Repositório Local:** `C:\Users\alexia.silva_sofist\Projetos\maestro-poc`
+**Data de Atualização:** 28 de novembro de 2026<br>
+**Ambiente:** Windows 11 Pro (Build 26100)<br>
+**Repositório Local:** `.` (raiz do repositório `maestro-poc`)<br>
+**Branch Atual:** `feat/tags-state-isolation`<br>
+**Commit de Referência:** `6341a7e`
 
 ---
 
-## 1. Objetivo do Projeto
+## 1. Objetivo e Escopo Consolidado
 
-Desenvolver uma Prova de Conceito (POC) local, funcional, autônoma e profissional de automação de testes mobile para o aplicativo **Premmia** (`com.brapp.work`) no Android, utilizando **Maestro**, **YAML** e **JavaScript**, com arquitetura baseada no padrão **Page Object Model (POM)**.
+Desenvolver e consolidar uma Prova de Conceito (POC) local, funcional, autônoma e profissional de automação de testes mobile para o aplicativo **Premmia** (`com.brapp.work`) no Android, utilizando **Maestro**, **YAML** e **JavaScript**, com arquitetura baseada no padrão **Page Object Model (POM)**, enriquecida com **isolamento de estado** e **execução seletiva por tags**.
 
 ---
 
@@ -20,10 +22,11 @@ Desenvolver uma Prova de Conceito (POC) local, funcional, autônoma e profission
 * **Java Runtime:** Java 25.0.1 LTS
 * **Dispositivo Físico:** Samsung Galaxy A15 (Modelo `SM-A155M`, ID: `RX8X505D1TF`, conectado via USB)
 * **Aplicativo Sob Teste:** Premmia (`com.brapp.work` - `br.com.petrobras.br.ma02.MainActivity`)
+* **Orquestrador de Testes:** Script PowerShell / CMD autônomo (`run-tests.ps1`)
 
 ---
 
-## 3. Arquitetura Implementada
+## 3. Arquitetura do Repositório
 
 ```text
 maestro-poc/
@@ -31,17 +34,17 @@ maestro-poc/
 ├── .gitignore                      # Proteção de credenciais (.env), logs e artefatos
 ├── config.yaml                     # Configuração do workspace Maestro (testOutputDir e flows)
 ├── GEMINI.md                       # Diretrizes permanentes de automação e produtividade
-├── PROJECT_STATUS.md               # Este documento de histórico técnico e transição
+├── PROJECT_STATUS.md               # Este documento de histórico técnico consolidado
 ├── README.md                       # Guia de arquitetura e instruções de execução
 ├── run-tests.ps1                   # Script de orquestração autônoma e medição de tempo
 ├── pages/                          # Page Objects centralizando seletores
 │   ├── onboarding.js               # Elementos da tela de onboarding/boas-vindas
-│   └── authentication.js           # Elementos das telas de CPF, senha e canal de confirmação (2FA)
-├── subflows/                       # Fluxos reutilizáveis
+│   └── authentication.js           # Elementos de CPF, senha, 2FA e modais de erro/cancelamento
+├── subflows/                       # Fluxos reutilizáveis com isolamento de estado
 │   ├── load-pages.yaml             # Carregador centralizado dos Page Objects
-│   ├── navigate-to-cpf.yaml        # Inicialização do app e transição até a tela de CPF
-│   └── navigate-to-password.yaml   # Navegação com CPF autenticado até a tela de senha
-├── tests/                          # Casos de teste funcionais por domínio
+│   ├── navigate-to-cpf.yaml        # Inicialização do app e cadeia hierárquica de recuperação até CPF
+│   └── navigate-to-password.yaml   # Navegação até senha com precedência de ClearState
+├── tests/                          # Casos de teste funcionais categorizados por tags
 │   └── authentication/
 │       ├── 01-validate-cpf-screen.yaml
 │       ├── 02-validate-cpf-mask.yaml
@@ -61,61 +64,92 @@ maestro-poc/
 
 ---
 
-## 4. Cenários Implementados e Resultados Finais
+## 4. Melhorias Implementadas no Mecanismo de Tags e Isolamento de Estado
 
-Todos os 8 cenários funcionais foram executados e aprovados com 100% de sucesso na execução autônoma da suíte completa (`powershell -NoProfile -File .\run-tests.ps1 all` em 26/11/2026):
-
-| ID | Cenário | Arquivo | Escopo Principal | Tempo | Status |
-| :---: | :--- | :--- | :--- | :---: | :---: |
-| **01** | Validação da Tela de CPF | `tests/authentication/01-validate-cpf-screen.yaml` | Valida a presença do campo de CPF (`input-cpf-signin-text-input`) e do botão Continuar. | 27s | **PASS** |
-| **02** | Validação da Máscara do CPF | `tests/authentication/02-validate-cpf-mask.yaml` | Preenche massa numérica fictícia, valida máscara exata (`111.111.111-11`) e limpeza estrita com confirmação de campo vazio. | 37s | **PASS** |
-| **03** | Validação do Botão Continuar | `tests/authentication/03-validate-continue-button.yaml` | Valida botão desabilitado em 4 condições (vazio, 1 dígito, 10 dígitos com máscara parcial `111.111.111-1`, e novamente vazio pós-limpeza). | 47s | **PASS** |
-| **04** | Validação de CPF Inválido | `tests/authentication/04-validate-invalid-cpf.yaml` | Consome massa corrompida gerada dinamicamente via JS, valida pré-blur (sem erro, botão desabilitado) e pós-blur ao tocar no rótulo 'CPF' (mensagem de erro exibida, botão desabilitado). | 40s | **PASS** |
-| **05** | Validação de CPF Válido | `tests/authentication/05-validate-valid-cpf-continue-button.yaml` | Consome massa válida gerada dinamicamente via JS, valida pré-blur e pós-blur (botão Continuar habilitado, ausência de mensagem de erro). | 42s | **PASS** |
-| **06** | Navegação até a Tela de Senha | `tests/authentication/06-navigate-to-password-screen.yaml` | Preenche CPF cadastrado via variável `${TEST_CPF}` (.env), avança no botão Continuar e valida transição para a tela de senha (título 'Agora, digite sua senha' e campo `signin-password-text-input`). | 40s | **PASS** |
-| **07** | Validação de Senha Inválida | `tests/authentication/07-validate-invalid-password.yaml` | Valida botão Continuar desabilitado, preenche senha incorreta de 6 dígitos, submete, valida modal "Não foi possível efetuar o login" e botão "Ok, entendi", fecha o modal e confirma permanência na tela. | 1m06s | **PASS** |
-| **08** | Validação de Senha Correta e Canal 2FA | `tests/authentication/08-validate-successful-login.yaml` | Preenche a senha correta `${TEST_PASSWORD}` (.env), valida habilitação e acionamento de Continuar, valida o redirecionamento para a tela de seleção do canal do código de confirmação (SMS / E-mail) e efetua cancelamento seguro da etapa para idempotência. | 1m03s | **PASS** |
-
-### Métricas Finais da Suíte (Execução de 26/11/2026)
-* **Status Final:** 8/8 cenários aprovados
-* **Pass Rate:** 100%
-* **Tempo Maestro CLI:** 6m02s
-* **Tempo Total de Execução:** 6m13s
-* **Ambiente de Execução:** Prompt de Comando (CMD) via `run-tests.ps1 all`
-
-> **Nota de Escopo:** O Cenário 08 valida a autenticação por senha correta e a consequente apresentação da tela de escolha do canal para recebimento do código de confirmação de conta (2FA), sem caracterizá-lo como um login completo na Home. A integração com OTP (recebimento e inserção do código SMS/E-mail) está expressamente fora do escopo desta POC.
-
----
-
-## 5. Limitações Técnicas e Soluções Consolidadas
-
-1. **Encoding Windows/JVM:** Expressões regulares com caracteres puramente ASCII (ex.: `.*Vamos come.*`, `.*CPF inv.*lido\.`) contornam falhas na interpretação de UTF-8 pela JVM no Windows.
-2. **Atributo `enabled: false` em React Native:** O estado desabilitado reside no container pai do botão. A asserção combina `text: ${output.authentication.continueButton}` com `enabled: false`.
-3. **Incompatibilidade de `clickable`:** O seletor `clickable: true/false` gera falsos negativos na árvore de acessibilidade Android do Maestro; adotou-se a asserção sobre o container com `enabled: false`.
-4. **Header em Subflows:** Maestro 2.12.1 exige cabeçalho de inicialização (`appId: com.brapp.work`) antes de `---` em arquivos invocados via `runFlow`.
-5. **Caminhos Relativos:** Em comandos `runScript` e `runFlow`, os caminhos são resolvidos a partir do arquivo que os declara (ex.: `../pages/` em subflows, e `../../subflows/` em testes).
-6. **Desfoque de Campo (Blur):** A perda de foco necessária para validação de erros de CPF é acionada por toque cirúrgico no rótulo estático `CPF`.
+1. **Flexibilidade de Execução:** Suporte nativo e orquestrado a:
+   * Execução de cenários individuais por identificador numérico (`01` a `08`).
+   * Execução da suíte completa (`all`).
+   * Execução filtrada por tag única (ex.: `-Tag smoke`).
+   * Execução filtrada por combinação de múltiplas tags separadas por vírgula (ex.: `-Tag "smoke,negative"`).
+2. **Inicialização Estratégica com ClearState:**
+   * Execução padrão com reaproveitamento de processo (`clearState: false, stopApp: false`), otimizando transições.
+   * Suporte a parâmetro explícito `-ClearState` (`CLEAR_STATE=true`), que aciona `launchApp: clearState: true` para limpeza absoluta de cache e dados locais.
+3. **Cadeia Hierárquica de Recuperação de Estados Residuais:**
+   * **Modal de cancelamento de 2FA ("Deseja cancelar?"):** Detectado e confirmado com toque em `Confirmar`, transitando para onboarding.
+   * **Tela de confirmação de conta (2FA):** Aciona `Cancelar`, aguarda condicionalmente o modal e confirma a saída.
+   * **Modal de erro de senha incorreta:** Fechado cirurgicamente com `tapOn: Ok, entendi`.
+   * **Tela de senha:** Retorna à tela de CPF via comando `back` único (sem redundâncias de navegação).
+   * **Tela de onboarding:** Reposicionada para execução após as confirmações de cancelamento, garantindo avanço via `Vamos começar?`.
+4. **Precedência do ClearState sobre Reutilização da Tela de Senha:**
+   * Em `navigate-to-password.yaml`, a flag `CLEAR_STATE=true` tem prioridade sobre a presença prévia do campo de senha, forçando a limpeza do app em `navigate-to-cpf.yaml` e reconstruindo os passos até a tela de senha.
+5. **Limpeza Preventiva de Inputs:**
+   * Remoção automática de caracteres residuais em campos de texto (`cpfInput` e `passwordInput`) antes de qualquer ação ou validação.
+6. **Automação 100% Autônoma e Independente de IA:**
+   * A suíte e o runner `run-tests.ps1` operam localmente de forma determinística, sem depender de ferramentas de IA ou intervenções manuais.
 
 ---
 
-## 6. Autonomia e Execução Simplificada
+## 5. Histórico de Validações e Resultados (28/11/2026)
 
-O script `run-tests.ps1` permite executar qualquer cenário ou a suíte inteira de forma independente:
+### A. Validações de Isolamento de Estado e Resiliência
 
-* **Via Prompt de Comando (CMD):**
-  ```cmd
-  powershell -ExecutionPolicy Bypass -File .\run-tests.ps1 06
-  powershell -ExecutionPolicy Bypass -File .\run-tests.ps1 all
-  ```
+| ID | Teste de Isolamento / Resiliência | Resultado Original | Resultado Pós-Correção | Duração |
+| :---: | :--- | :---: | :---: | :---: |
+| **V01** | Presença de CPF residual no campo (Cenário 02) | — | **PASS** | 1m07s |
+| **V02** | Inicialização com aplicativo fechado (Cenário 01) | — | **PASS** | 48s |
+| **V03** | Inicialização forçada com ClearState (Cenário 01) | — | **PASS** | 47s |
+| **V04** | Recuperação partindo da tela de senha (Cenário 02) | — | **PASS** | 1m10s |
+| **V05** | Recuperação partindo do modal de senha inválida aberto | FAIL (53s)* | **PASS** | 1m12s |
+| **V06** | Recuperação partindo da tela de seleção de canal (2FA) | FAIL (1m02s)** | **PASS** | 1m21s |
+| **V07** | Recuperação partindo do modal de cancelamento de 2FA aberto | — | **PASS** | 1m05s |
+| **V08** | Precedência do ClearState partindo da tela de senha (Cenário 08) | Inconsistência (50s)*** | **PASS** | 1m38s |
 
-* **Via PowerShell:**
-  ```powershell
-  .\run-tests.ps1 06
-  .\run-tests.ps1 all
-  ```
+*\* **Causa da falha inicial em V05:** O título da tela de senha estava visível na hierarquia sob o modal; a condição da tela de senha foi avaliada primeiro e o `back` fechou o modal, pulando o tratamento e falhando na espera do CPF. Corrigido invertendo a precedência para tratar o modal primeiro com `tapOn` sem `back` redundante.*<br>
+*\*\* **Causa da falha inicial em V06:** Ao pressionar Cancelar no 2FA, o app abriu o modal "Deseja cancelar?", não tratado pelo subflow, e o tratamento de onboarding havia sido avaliado antes do cancelamento. Corrigido com esperas condicionais entre cancelamento, modal "Confirmar" e reposicionamento do onboarding.*<br>
+*\*\*\* **Causa da inconsistência inicial em V08:** O subflow `navigate-to-password.yaml` ignorava `navigate-to-cpf.yaml` quando o campo de senha já estava visível, descumprindo a solicitação de ClearState. Corrigido atribuindo precedência estrita à flag `CLEAR_STATE=true`.*
+
+### B. Execuções Seletivas por Tags (28/11/2026)
+
+| Tag | Cenários Abrangidos | Resultado | Duração Executor | Duração Maestro |
+| :--- | :---: | :---: | :---: | :---: |
+| `smoke` | 01, 08 | **2/2 (100% PASS)** | 2m20s | 2m09s |
+| `smoke,negative` | 01, 03, 04, 07, 08 | **Aprovação informada pela responsável** | *(sem duração registrada)* | — |
+
+### C. Regressão Final da Suíte Completa (28/11/2026)
+
+* **Comando:** `powershell -NoProfile -File .\run-tests.ps1 all`
+* **Status Final:** 8/8 cenários aprovados (**100% PASS**)
+* **Duração no Script Executor:** 6m23s
+* **Duração no Motor Maestro CLI:** 6m13s
+
+### D. Comparativo Histórico da Suíte Completa
+
+| Marco do Projeto | Data | Duração Total (Script) | Duração Maestro | Pass Rate |
+| :--- | :---: | :---: | :---: | :---: |
+| **Antes do Isolamento** | 27/11/2026 | 6m16s | — | 8/8 (100%) |
+| **Após Isolamento Inicial** | 27/11/2026 | 6m12s | — | 8/8 (100%) |
+| **Após Correções Finais de Resiliência** | 28/11/2026 | 6m23s | 6m13s | 8/8 (100%) |
+
+> **Conclusão Técnica sobre Desempenho:**<br>
+> A duração total da suíte completa manteve-se essencialmente estável na faixa de **6m12s a 6m23s**. Portanto, **não se deve atribuir ganho consistente de velocidade de execução** à introdução do mecanismo de isolamento de estado. O valor comprovado e determinante das alterações reside em:
+> 1. **Confiabilidade:** Mitigação de falhas decorrentes de estados residuais ou interrupções de testes anteriores nas condições testadas.
+> 2. **Flexibilidade:** Capacidade de executar qualquer cenário isoladamente ou grupos de cenários via tags sem necessidade de preparar o app previamente.
+> 3. **Execução Seletiva:** Viabilidade técnica de rodar subconjuntos rápidos (ex.: tag `smoke` em ~2m) para feedback ágil em pipelines.
 
 ---
 
-## 7. Conclusão do Escopo Funcional da POC
+## 6. Limitações Conhecidas e Gestão de Riscos
 
-O escopo funcional da Prova de Conceito (POC) de automação mobile com Maestro para o aplicativo Premmia foi **concluído com 100% de sucesso**. A suíte conta com 8 cenários automatizados em arquitetura POM profissional, execução autônoma via script PowerShell/CMD (`run-tests.ps1`), proteção absoluta de credenciais sensíveis e total independência de intervenção manual ou de ferramentas de IA.
+1. **Escopo Limitado a Oito Cenários:** A POC compreende estritamente os oito cenários funcionais da esteira de identificação por CPF e autenticação por senha.
+2. **Fronteira Funcional do Cenário 08:** O cenário 08 valida com sucesso o redirecionamento pós-senha correta até a tela de seleção do canal do código de confirmação (SMS/E-mail) e aciona `Cancelar` ao final, mas **não confirma o cancelamento no modal subsequente**. A recuperação completa do estado a partir do modal ou canal é responsabilidade exclusiva do subflow (`navigate-to-cpf.yaml`). O cenário não contempla envio de OTP, preenchimento de token ou autenticação até a tela Home.
+3. **Reutilização do Contexto de Autenticação:** A reutilização da tela de senha em execuções sem ClearState permanece como um risco conhecido. Se houver troca de credenciais entre execuções ou expiração de sessão no backend, a flag `-ClearState` deve ser obrigatoriamente utilizada.
+4. **Generalização de Estados Residuais:** Os subflows recuperam com sucesso os estados residuais comprovados na POC (onboarding, senha, modal de senha incorreta, canal 2FA e modal de cancelamento de 2FA). Não há garantia de independência diante de outros estados imprevistos do aplicativo (ex.: telas de termos de uso, permissões do SO, diálogos nativos ou falhas de rede).
+
+---
+
+## 7. Próximas Evoluções (Roadmap — Propostas Futuras Não Implementadas)
+
+1. **Preflight Automatizado:** Desenvolvimento de rotina prévia de validação de ambiente (verificação de conexão USB via ADB, autorização de depuração, binário do Maestro, pacote instalado e validação de formato do `.env`).
+2. **Relatórios Estruturados (Proposta Futura):** Emissão padronizada de relatórios de execução em formato JUnit XML / HTML para integração com dashboards de qualidade (ainda não implementada).
+3. **Organização e Rotação de Evidências:** Automação de limpeza e versionamento de screenshots e snapshots de hierarquia em `artifacts/results/` por execução.
+4. **QA Intelligent Analyzer Mobile (Proposta Futura):** Integração com ferramenta inteligente de análise para diagnóstico de causa-raiz e suporte a pipelines de CI/CD (ainda não implementada).
