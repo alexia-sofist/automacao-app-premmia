@@ -110,14 +110,16 @@ if ($Tag) {
     $needsPassword = ($combinedContent -match 'TEST_PASSWORD')
 
     $normalizedTags = $requestedTags -join ','
+    $selectedCount = $matchingFiles.Count
     $FlowPath = "."
-    $TargetName = "Execucao por Tag(s): $normalizedTags ($($matchingFiles.Count) cenario(s))"
+    $TargetName = "Execucao por Tag(s): $normalizedTags ($selectedCount cenario(s))"
     $extraArgs += @("--include-tags=$normalizedTags")
 
 } elseif ($Target -eq "all" -or $Target -eq "suite") {
     # --------------------------------------------------------------------------
     # 2. Execucao da Suite Completa
     # --------------------------------------------------------------------------
+    $selectedCount = $allTestFiles.Count
     $FlowPath = "."
     $TargetName = "Suite Completa (01 a 08)"
     $needsCpf = $true
@@ -134,6 +136,7 @@ if ($Tag) {
         Write-Host "Cenarios disponiveis: 01 a 08." -ForegroundColor Yellow
         exit 1
     }
+    $selectedCount = 1
     $FlowPath = $file.FullName
     $TargetName = $file.BaseName
 
@@ -179,8 +182,27 @@ if ($needsCpf -or $needsPassword) {
     }
 }
 
+# Configuracao de sessao unica para relatorio nativo e evidencias
+$SessionId = Get-Date -Format "yyyy-MM-dd_HHmmss_fff"
+$ResultsBaseDir = Join-Path $ProjectRoot "artifacts\results"
+$SessionDir = Join-Path $ResultsBaseDir $SessionId
+$ReportPath = Join-Path $SessionDir "report.html"
+
+if (-not (Test-Path $SessionDir)) {
+    [void](New-Item -ItemType Directory -Path $SessionDir -Force)
+}
+
+# Integracao nativa de relatorio estruturado HTML-DETAILED e diretorio de artefatos
+$extraArgs += @(
+    "--format=HTML-DETAILED",
+    "--output=$ReportPath",
+    "--test-output-dir=$SessionDir",
+    "--test-suite-name=$TargetName"
+)
+
 Write-Host "============================================================" -ForegroundColor Cyan
 Write-Host "Executando: $TargetName" -ForegroundColor Cyan
+Write-Host "Sessao:     $SessionId" -ForegroundColor DarkGray
 Write-Host "============================================================" -ForegroundColor Cyan
 
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
@@ -189,13 +211,27 @@ $exitCode = $LASTEXITCODE
 $sw.Stop()
 
 $elapsed = $sw.Elapsed.ToString("mm\:ss")
+
+# Contabilizacao de cenarios com evidencias baseada na presenca recursiva de manifest.json
+$manifestFiles = Get-ChildItem -Path $SessionDir -Filter "manifest.json" -Recurse -File -ErrorAction SilentlyContinue
+$executedCount = if ($manifestFiles) {
+    @($manifestFiles | Select-Object -ExpandProperty DirectoryName -Unique).Count
+} else {
+    0
+}
+
 Write-Host "------------------------------------------------------------" -ForegroundColor DarkGray
 if ($exitCode -eq 0) {
-    Write-Host "Resultado: APROVADO (PASS) em $elapsed" -ForegroundColor Green
+    Write-Host "Resultado:              APROVADO (PASS) em $elapsed" -ForegroundColor Green
 } else {
-    Write-Host "Resultado: FALHOU (FAIL) em $elapsed" -ForegroundColor Red
+    Write-Host "Resultado:              FALHOU (FAIL) em $elapsed" -ForegroundColor Red
 }
-Write-Host "Artefatos: artifacts/results/"
+Write-Host "Cenarios Selecionados:  $selectedCount" -ForegroundColor Cyan
+Write-Host "Cenarios com Evidencia: $executedCount" -ForegroundColor Yellow
+if (Test-Path $ReportPath) {
+    Write-Host "Relatorio HTML:         $ReportPath" -ForegroundColor Cyan
+}
+Write-Host "Pasta de Evidencias:    $SessionDir" -ForegroundColor Cyan
 Write-Host "============================================================" -ForegroundColor Cyan
 
 exit $exitCode

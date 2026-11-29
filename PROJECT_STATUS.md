@@ -1,10 +1,10 @@
 # Status do Projeto — Maestro Mobile Automation POC (`com.brapp.work`)
 
-**Data de Atualização:** 28 de novembro de 2026<br>
+**Data de Atualização:** 29 de novembro de 2026<br>
 **Ambiente:** Windows 11 Pro (Build 26100)<br>
 **Repositório Local:** `.` (raiz do repositório `maestro-poc`)<br>
-**Branch Atual:** `feat/tags-state-isolation`<br>
-**Commit de Referência:** `6341a7e`
+**Branch Atual:** `feat/relatorios-evidencias`<br>
+**Commit de Referência:** `17cae60`
 
 ---
 
@@ -59,7 +59,11 @@ maestro-poc/
 ├── exploration/                    # Experimentos e históricos exploratórios
 └── artifacts/                      # Evidências e dados de suporte
     ├── hierarchy/                  # Snapshots JSON de hierarquias capturadas
-    └── results/                    # Destino de relatórios e evidências do Maestro
+    └── results/                    # Sessões de execução por timestamp (report.html e evidências)
+        └── <SESSION_ID>/           # Pasta da sessão no runner (yyyy-MM-dd_HHmmss_fff)
+            ├── report.html         # Relatório estruturado HTML-DETAILED nativo
+            └── <TIMESTAMP_MAESTRO>/# Subdiretório intermediário gerado pelo Maestro (yyyy-MM-dd_HHmmss)
+                └── <cenario>/      # Subpasta por cenário com manifest.json, commands.json e logs/
 ```
 
 ---
@@ -86,10 +90,18 @@ maestro-poc/
    * Remoção automática de caracteres residuais em campos de texto (`cpfInput` e `passwordInput`) antes de qualquer ação ou validação.
 6. **Automação 100% Autônoma e Independente de IA:**
    * A suíte e o runner `run-tests.ps1` operam localmente de forma determinística, sem depender de ferramentas de IA ou intervenções manuais.
+7. **Relatórios Estruturados e Gestão de Evidências (Entrega 2 — Validada na Prática em 29/11/2026):**
+   * Emissão nativa de relatórios `HTML-DETAILED` do Maestro via `--format=HTML-DETAILED` e `--output` (comprovada na prática com geração e abertura de `report.html`).
+   * Isolamento por sessão nomeada em milissegundos (`yyyy-MM-dd_HHmmss_fff`) unificando relatório e evidências em `artifacts/results/<SESSION_ID>/`.
+   * Preservação da granularidade por cenário (`manifest.json`, `commands.json`, `logs/maestro.log`, `logs/device-logcat.txt`) sob o subdiretório intermediário de timestamp gerado pelo Maestro (`<TIMESTAMP_MAESTRO>/<cenario>/`).
+   * Contabilização corrigida por busca recursiva da presença de `manifest.json` em `$SessionDir`, diferenciando no console os cenários selecionados para execução de diretórios que contêm o manifesto, sem inferir isoladamente a aprovação do cenário.
+   * Mensagens no terminal atualizadas para caracteres ASCII, eliminando falhas de encoding.
+   * Proteção e isolamento dos artefatos no Git verificados (diretório `artifacts/results/` devidamente ignorado).
+   * Preservação estrita do exit code original do motor Maestro, capturado imediatamente após a execução (`$exitCode = $LASTEXITCODE`) e repassado ao final do script (validação prática do exit code e relatório em caso de falha provocada permanece pendente).
 
 ---
 
-## 5. Histórico de Validações e Resultados (28/11/2026)
+## 5. Histórico de Validações e Resultados (28/11/2026 e 29/11/2026)
 
 ### A. Validações de Isolamento de Estado e Resiliência
 
@@ -136,6 +148,16 @@ maestro-poc/
 > 2. **Flexibilidade:** Capacidade de executar qualquer cenário isoladamente ou grupos de cenários via tags sem necessidade de preparar o app previamente.
 > 3. **Execução Seletiva:** Viabilidade técnica de rodar subconjuntos rápidos (ex.: tag `smoke` em ~2m) para feedback ágil em pipelines.
 
+### E. Validações da Entrega 2 — Relatórios e Evidências (29/11/2026)
+
+| Teste | Execução / Cenário | Resultado | Duração Maestro | Duração Executor | Evidências / Relatório |
+| :---: | :--- | :---: | :---: | :---: | :--- |
+| **V09** | Cenário 01 — Validação da Tela de CPF | **PASS (1/1)** | 56,362s | 1m09s | `report.html` gerado e aberto com sucesso; artefatos sob `<TIMESTAMP_MAESTRO>/01-validate-cpf-screen/`; contagem recursiva corrigida para 1/1. |
+| **V10** | Tag `smoke` — 1ª Execução (Cenários 01 e 08) | **PASS (2/2)** | — | 2m19s | `report.html` gerado na raiz da sessão; evidências completas e contagem recursiva validada (2/2); mensagens em ASCII sem erros de encoding. |
+| **V11** | Tag `smoke` — 2ª Execução (Cenários 01 e 08) | **PASS (2/2)** | — | 2m11s | Reprodutibilidade confirmada com relatório e evidências consolidados em nova sessão; proteção de artefatos no Git comprovada. |
+
+> **Nota de Validação:** A geração nativa de relatórios `HTML-DETAILED`, a organização de evidências por sessão e a contagem recursiva baseada em `manifest.json` foram integralmente validadas na prática. Permanece pendente apenas a validação prática do comportamento de relatório e preservação de exit code diferente de zero em caso de falha funcional provocada.
+
 ---
 
 ## 6. Limitações Conhecidas e Gestão de Riscos
@@ -150,6 +172,6 @@ maestro-poc/
 ## 7. Próximas Evoluções (Roadmap — Propostas Futuras Não Implementadas)
 
 1. **Preflight Automatizado:** Desenvolvimento de rotina prévia de validação de ambiente (verificação de conexão USB via ADB, autorização de depuração, binário do Maestro, pacote instalado e validação de formato do `.env`).
-2. **Relatórios Estruturados (Proposta Futura):** Emissão padronizada de relatórios de execução em formato JUnit XML / HTML para integração com dashboards de qualidade (ainda não implementada).
-3. **Organização e Rotação de Evidências:** Automação de limpeza e versionamento de screenshots e snapshots de hierarquia em `artifacts/results/` por execução.
+2. **Relatórios JUnit XML (Proposta Futura):** Emissão padronizada de relatórios de execução em formato JUnit XML para integração direta com dashboards de qualidade e esteiras de CI/CD (ainda não implementada; formato HTML-DETAILED já implementado no código).
+3. **Organização e Rotação de Evidências:** Automação de retenção e rotação de sessões antigas de evidências em `artifacts/results/` por execução.
 4. **QA Intelligent Analyzer Mobile (Proposta Futura):** Integração com ferramenta inteligente de análise para diagnóstico de causa-raiz e suporte a pipelines de CI/CD (ainda não implementada).

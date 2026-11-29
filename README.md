@@ -48,7 +48,11 @@ maestro-poc/
 ├── exploration/                    # Testes exploratórios e registros pontuais
 └── artifacts/                      # Evidências e resultados de execução
     ├── hierarchy/                  # Snapshots JSON de hierarquia de tela
-    └── results/                    # Destino de relatórios e evidências do Maestro
+    └── results/                    # Sessões de execução por timestamp (report.html e evidências)
+        └── <SESSION_ID>/           # Pasta da sessão no runner (yyyy-MM-dd_HHmmss_fff)
+            ├── report.html         # Relatório estruturado HTML-DETAILED nativo
+            └── <TIMESTAMP_MAESTRO>/# Subdiretório intermediário gerado nativamente pelo Maestro (yyyy-MM-dd_HHmmss)
+                └── <cenario>/      # Subpasta por cenário com manifest.json, commands.json e logs/
 ```
 
 ---
@@ -132,6 +136,22 @@ Os cenários são categorizados por tags no cabeçalho YAML, permitindo execuç�
 
 > **Análise Técnica de Desempenho:** Os tempos da suíte completa permanecem consistentes e dentro da mesma faixa (~6m10s a 6m25s). Os resultados comprovam que a introdução do mecanismo de isolamento de estado **não tem como propósito ganho de velocidade em execuções sequenciais**, mas sim a entrega de **confiabilidade nas condições testadas, independência entre testes, flexibilidade de orquestração e capacidade de execução seletiva por tags**.
 
+### F. Validações Práticas de Relatórios e Evidências (Entrega 2 — 29/11/2026)
+* **Cenário 01 (Validação da Tela de CPF):**
+  * **Resultado:** PASS (1/1 cenário aprovado).
+  * **Duração:** 56,362s no motor Maestro CLI e 1m09s no script executor.
+* **Tag `smoke` (Cenários 01 e 08):**
+  * **Primeira Execução:** PASS (2/2 cenários aprovados) em 2m19s.
+  * **Segunda Execução:** PASS (2/2 cenários aprovados) em 2m11s.
+* **Recursos e Funcionalidades Validados na Prática:**
+  * Emissão e integridade visual do relatório estruturado `HTML-DETAILED` nativo na raiz da sessão (`report.html`).
+  * Organização das evidências por cenário sob o subdiretório intermediário gerado pelo Maestro (`<TIMESTAMP_MAESTRO>/<cenario>/`).
+  * Contabilização recursiva precisa de cenários baseada na presença de `manifest.json` dentro da sessão.
+  * Mensagens do terminal em padrão ASCII sem falhas de encoding no Windows CMD e PowerShell.
+  * Proteção de artefatos e relatórios garantida via `.gitignore`, sem versionamento de dados sensíveis de execução.
+* **Pendência Registrada:**
+  * Validação prática do exit code e geração de relatório em cenário com falha provocada (comportamento de erro).
+
 ---
 
 ## 5. Configuração Segura de Credenciais
@@ -201,6 +221,18 @@ powershell -ExecutionPolicy Bypass -File .\run-tests.ps1 -Tag "smoke,negative"
 .\run-tests.ps1 -Tag smoke -ClearState
 ```
 
+### C. Relatórios e Evidências Gerados
+
+A cada execução (individual, por tags ou suíte completa), o runner integra nativamente os recursos do Maestro:
+* **Identificador de Sessão Único:** Nomeado com precisão em milissegundos (`yyyy-MM-dd_HHmmss_fff`).
+* **Relatório HTML-DETAILED Nativo:** Gravado em `artifacts/results/<SESSION_ID>/report.html`.
+* **Evidências Granulares por Cenário:** Pasta estruturada pelo Maestro sob `artifacts/results/<SESSION_ID>/<TIMESTAMP_MAESTRO>/<cenario>/` contendo:
+  * `manifest.json`: Catálogo estruturado de artefatos indexados.
+  * `commands.json`: Metadados e parâmetros de comandos executados.
+  * `logs/maestro.log`: Log de depuração do motor Maestro.
+  * `logs/device-logcat.txt`: Captura do logcat do Android durante o cenário.
+* **Sumário no Terminal:** Exibição imediata do status, tempo decorrido, quantidade de cenários selecionados, quantidade de cenários com evidências comprovadas via busca recursiva de `manifest.json` e caminhos do relatório e das evidências.
+
 ---
 
 ## 7. Limitações Técnicas e Riscos Conhecidos
@@ -216,7 +248,7 @@ powershell -ExecutionPolicy Bypass -File .\run-tests.ps1 -Tag "smoke,negative"
 
 ## 8. Próximas Evoluções (Roadmap — Propostas Futuras Não Implementadas)
 
-* **Preflight Automatizado:** Desenvolvimento de rotina prévia de validação de ambiente (verificação de conexão USB via ADB, autorização de depuração, binário do Maestro, aplicativo instalado e validação de formato do `.env`).
-* **Relatórios Estruturados (Proposta Futura):** Emissão padronizada de relatórios em formato JUnit/HTML para detalhamento de etapas e integração com dashboards de qualidade (ainda não implementada).
-* **Organização de Evidências:** Rotação e catalogação automática de screenshots e hierarquias geradas sob `artifacts/results/` por execução.
+* **Preflight Automatizado (Proposta Futura):** Desenvolvimento de rotina prévia de validação de ambiente (verificação de conexão USB via ADB, autorização de depuração, binário do Maestro, aplicativo instalado e validação de formato do `.env`).
+* **Relatórios JUnit XML (Proposta Futura):** Emissão padronizada de relatórios em formato JUnit XML para integração direta com dashboards de esteiras contínuas (ainda não implementada; formato HTML-DETAILED já implementado no código).
+* **Organização e Rotação de Evidências:** Automação de retenção e rotação de sessões antigas de evidências em `artifacts/results/` por execução.
 * **QA Intelligent Analyzer Mobile (Proposta Futura):** Integração com motor de análise inteligente para diagnóstico de falhas e suporte a pipelines de CI/CD (ainda não implementada).
