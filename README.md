@@ -12,6 +12,8 @@ Prova de Conceito (POC) de automação de testes mobile utilizando **Maestro**, 
 * **Dispositivo Físico:** Samsung Galaxy A15 (Android) conectado via USB
 * **Aplicativo Sob Teste:** Premmia (`com.brapp.work`)
 * **Orquestração Local:** PowerShell / CMD autônomo e independente de IA (`run-tests.ps1`)
+* **Análise Inteligente e Sanitização:** QA Intelligent Analyzer v1.1.0 (`qa-intelligence/analyze.ps1`)
+* **Template de Auditoria Cognitiva:** Prompt estruturado para Google Gemini (`qa-intelligence/prompts/gemini-analysis-prompt.md`)
 
 ---
 
@@ -45,12 +47,18 @@ maestro-poc/
 │       └── 08-validate-successful-login.yaml
 ├── utils/                          # Scripts utilitários de suporte aos testes
 │   └── cpf-generator.js            # Gerador dinâmico de CPF (Módulo 11)
+├── qa-intelligence/                # Módulo de inteligência de QA pós-execução (independente de IA)
+│   ├── analyze.ps1                 # Analisador determinístico e sanitizador de resultados (v1.1.0)
+│   └── prompts/                    # Templates de interpretação para auditoria e observabilidade
+│       └── gemini-analysis-prompt.md # Prompt estruturado (Fatos, Hipóteses, Limitações, Recomendações)
 ├── exploration/                    # Testes exploratórios e registros pontuais
 └── artifacts/                      # Evidências e resultados de execução
     ├── hierarchy/                  # Snapshots JSON de hierarquia de tela
     └── results/                    # Sessões de execução por timestamp (report.html e evidências)
         └── <SESSION_ID>/           # Pasta da sessão no runner (yyyy-MM-dd_HHmmss_fff)
             ├── report.html         # Relatório estruturado HTML-DETAILED nativo
+            ├── analysis-summary.json # Resumo sanitizado para ingestão por IA (QA Intelligent Analyzer)
+            ├── analysis-report.md  # Relatório executivo de métricas em Markdown
             └── <TIMESTAMP_MAESTRO>/# Subdiretório intermediário gerado nativamente pelo Maestro (yyyy-MM-dd_HHmmss)
                 └── <cenario>/      # Subpasta por cenário com manifest.json, commands.json e logs/
 ```
@@ -152,6 +160,33 @@ Os cenários são categorizados por tags no cabeçalho YAML, permitindo execuç�
 * **Pendência Registrada:**
   * Validação prática do exit code e geração de relatório em cenário com falha provocada (comportamento de erro).
 
+### G. Validações do QA Intelligent Analyzer v1.1.0 (Entrega 3 — 02/12/2026)
+
+O módulo pós-execução `QA Intelligent Analyzer v1.1.0` foi validado em duas frentes estruturadas (real e sintética), seguido de uma demonstração manual de auditoria com modelo de linguagem (LLM):
+
+1. **Validação Real (Sessão Real da Tag `smoke`):**
+   * **Cenários Avaliados:** 01 (`01-validate-cpf-screen`) e 08 (`08-validate-successful-login`).
+   * **Resultado Consolidado:** **2/2 cenários aprovados (100% de aprovação)**, status `APROVADA`.
+   * **Evidências Registradas:** 2 cenários com evidências técnicas comprovadas via busca recursiva de `manifest.json`.
+   * **Duração Oficial do Maestro:** **119053 ms** (~1m 59.05s).
+   * **Comportamento Observado:** Extração determinística e íntegra de indicadores, sem dependência de dispositivo conectado ou runtime do Maestro no momento da análise.
+
+2. **Validação Sintética (Tolerância a Falhas e Dados Ausentes):**
+   * **Cenários Avaliados:** 3 cenários simulados em dados controlados.
+   * **Resultado Consolidado:** **2 aprovados, 1 reprovado (66,67% de aprovação)**, status `COM FALHAS`.
+   * **Identificação Técnica de Falhas:** Mapeamento determinístico da ação reprovada para a categoria técnica **`ASSERTION_FAILURE`**.
+   * **Tratamento Resiliente de Dados Ausentes:** Métrica de duração ausente tratada graciosamente como `[Indisponível]` / `null`, sem interrupção do script e assegurando integridade na geração dos relatórios.
+
+3. **Demonstração Manual de Interpretação por IA (Google Gemini):**
+   * A demonstração de IA utilizou indicadores sintéticos fornecidos manualmente no prompt (conforme template `gemini-analysis-prompt.md`), sem integração direta com o JSON:
+     * **Fatos:** Identificação dos 3 cenários avaliados (2 aprovados, 1 reprovado, taxa de 66,67%), 3 cenários com registros de manifesto técnico, mapeamento da falha associada a comando de asserção e registro de duração oficial ausente tratada como `null`.
+     * **Hipóteses:** Formulação de hipótese técnica restrita à divergência de valor/visibilidade de elemento na asserção ou timeout de renderização; não se declaram causas externas (como backend, rede ou API) descartadas apenas pela ausência de evidências nos dados estruturados do cliente.
+     * **Limitações:** Registro de duração oficial ausente no arquivo sintético; exclusão deliberada de parâmetros livres, valores digitados, mensagens de erro e seletores por conformidade com a política de segurança; amostra pontual de sessão única que não permite inferir instabilidade sistemática (*flakiness*).
+     * **Recomendações (Exemplos Hipotéticos para Futuras Falhas Reais):** Apresentadas como diretrizes metodológicas aplicáveis a investigações de falhas reais futuras (ex.: reprodução isolada do cenário inspecionando a hierarquia de tela via `maestro hierarchy` no ponto da asserção, preservando a integridade das regras sem enfraquecer validações).
+
+4. **Ressalva de Escopo de Execução:**
+   * A suíte consolidada (8/8 cenários) **não foi executada integralmente** nesta etapa de validação do analisador. O analisador foi validado exclusivamente com a sessão real do smoke (2/2) e uma sessão sintética de teste com dados controlados.
+
 ---
 
 ## 5. Configuração Segura de Credenciais
@@ -233,6 +268,54 @@ A cada execução (individual, por tags ou suíte completa), o runner integra na
   * `logs/device-logcat.txt`: Captura do logcat do Android durante o cenário.
 * **Sumário no Terminal:** Exibição imediata do status, tempo decorrido, quantidade de cenários selecionados, quantidade de cenários com evidências comprovadas via busca recursiva de `manifest.json` e caminhos do relatório e das evidências.
 
+### D. Execução do QA Intelligent Analyzer v1.1.0
+
+O `QA Intelligent Analyzer` é uma ferramenta pós-execução desenvolvida em PowerShell que opera de forma 100% autônoma e desacoplada do runtime do Maestro, não exigindo execução de testes no dispositivo físico nem dependendo de serviços de IA.
+
+#### 1. Arquitetura e Funcionamento Independente
+* **Entrada de Dados:** Lê diretamente os artefatos estruturados gerados na pasta de sessão (`report.html`, `manifest.json` e `commands.json`).
+* **Sanitização Estrita:** Aplica allowlists de comandos permitidos, mascara parâmetros livres, remove caminhos absolutos locais, IDs de usuário e credenciais.
+* **Saída Padronizada:** Grava simultaneamente um resumo estruturado para máquinas (`analysis-summary.json`) e um relatório legível em Markdown (`analysis-report.md`) dentro da própria pasta da sessão.
+
+#### 2. Comandos de Execução
+
+```powershell
+# Execução Automática (avalia a sessão real mais recente com report.html)
+.\qa-intelligence\analyze.ps1
+
+# Execução Automática via Prompt de Comando (CMD)
+powershell -NoProfile -File .\qa-intelligence\analyze.ps1
+
+# Execução por Sessão Específica
+.\qa-intelligence\analyze.ps1 -SessionId "2026-11-29_183342_886"
+
+# Execução por Sessão Específica via Prompt de Comando (CMD)
+powershell -NoProfile -File .\qa-intelligence\analyze.ps1 -SessionId "2026-11-29_183342_886"
+```
+
+#### 3. Artefatos Gerados
+
+* **`analysis-summary.json`:** JSON estruturado e sanitizado, ideal para ingestão automatizada ou auditoria via LLM, contendo status consolidado, taxa de aprovação, contagem de manifestos, métricas temporais e detalhes de falhas técnicas.
+* **`analysis-report.md`:** Relatório executivo formatado com Resumo Executivo, Tempos de Execução por Cenário, Ranking das Etapas com Maior Duração (Top 5) com diferenciação entre comandos unitários e agregadores, Análise Técnica de Falhas e Metadados de Segurança.
+
+#### 4. Extração Determinística de Indicadores e Semântica das Durações
+
+O analisador estabelece distinções cruciais entre as métricas de tempo extraídas:
+* **Duração Oficial do Maestro (`official_execution_total_ms`):** Tempo total oficial reportado no cabeçalho do `report.html` pelo motor do Maestro.
+* **Soma de Etapas Não Sobrepostas (`sum_of_scenarios_ms`):** Tempo calculado a partir de comandos executados no nível raiz do cenário (`depth == 0`), eliminando a sobreposição temporal de subflows.
+* **Duração Acumulada de Comandos (`accumulated_commands_ms`):** Somatório aritmético de todos os comandos registrados em `commands.json`. Como inclui comandos agregadores (ex.: `runFlow`) juntamente com seus passos internos, essa métrica é naturalmente inflada e tem finalidade exclusiva de auditoria granular.
+* **Distinção Fundamental de Métricas:** As durações individuais calculadas pelas etapas não sobrepostas não equivalem necessariamente aos tempos oficiais dos cenários informados pelo Maestro.
+
+#### 5. Classificação Técnica de Falhas
+O analisador categoriza as falhas de forma determinística com base na ação executada, sem suposições subjetivas de causa-raiz:
+* `ASSERTION_FAILURE`: Falha em asserções (`assertVisible`, `assertNotVisible`, `assertTrue`).
+* `ELEMENT_INTERACTION_OR_TIMEOUT`: Falha em toques ou cliques (`tapOnElement`, `pressKey`).
+* `INPUT_ACTION_FAILURE`: Falha em inserção ou limpeza de texto (`inputText`, `eraseText`).
+* `SCROLL_OR_NAVIGATION_FAILURE`: Falha em rolagem ou gestos (`scroll`, `swipe`).
+* `APP_LIFECYCLE_FAILURE`: Falha em ciclo de vida (`launchApp`, `stopApp`, `clearState`).
+* `SUBFLOW_FAILURE`: Falha na invocação de fluxo modular (`runFlow`).
+* `TECHNICAL_EXECUTION_FAILURE`: Outras falhas de execução técnica.
+
 ---
 
 ## 7. Limitações Técnicas e Riscos Conhecidos
@@ -243,12 +326,16 @@ A cada execução (individual, por tags ou suíte completa), o runner integra na
 4. **Generalização de Estados:** Os subflows cobrem os estados residuais identificados durante a POC (onboarding, senha, modal de senha incorreta, canal 2FA e modal de cancelamento de 2FA). Não há comprovação empírica de independência em todos os estados possíveis do aplicativo (ex.: telas de termos de uso, biometric prompts do SO ou erros de conectividade).
 5. **Encoding Windows/JVM:** Expressões regulares com caracteres ASCII (ex.: `.*Vamos come.*`, `.*CPF inv.*lido\.`) contornam falhas na interpretação de UTF-8 pela JVM no Windows.
 6. **Atributo `enabled: false`:** No React Native, o estado desabilitado reside no container pai; asserções estruturadas combinam `text` com `enabled: false`.
+7. **Desacoplamento de IA e Operação Autônoma:** A IA ainda não possui integração automatizada (sem chamadas via API de dentro do runner ou do analisador) e não é requisito para executar testes ou gerar os relatórios. O uso de LLMs é estritamente manual, opcional e voltado à observabilidade analítica.
+8. **Validações Pendentes e Restrição de Compartilhamento com IA:** A sanitização completa não foi comprovada, permanecendo pendentes testes automatizados específicos de sanitização e validação de casos extremos (ex.: entradas malformadas ou corrupção de artefatos). Vigora restrição estrita de segurança quanto ao compartilhamento de dados reais de execução com ferramentas de IA externas; dados reais de teste com credenciais ou dados sensíveis nunca devem ser submetidos a modelos externos. A suíte consolidada (8/8 cenários) não foi executada integralmente para o analisador.
+9. **Divergência entre Métricas de Duração:** As durações individuais calculadas pelas etapas não sobrepostas não equivalem necessariamente aos tempos oficiais dos cenários informados pelo motor do Maestro.
 
 ---
 
 ## 8. Próximas Evoluções (Roadmap — Propostas Futuras Não Implementadas)
 
+* **Próxima Prioridade:** Ampliação da cobertura funcional e avaliação de testes integrados Mobile, GraphQL e banco de dados, mediante alinhamento e acessos autorizados.
+* **Integração Automatizada de IA via API (Proposta Futura):** Conexão direta entre o analisador e a API do Google Gemini / Vertex AI para análise e auditoria autônoma de falhas diretamente nas esteiras de CI/CD (atualmente a análise opera via template manual).
 * **Preflight Automatizado (Proposta Futura):** Desenvolvimento de rotina prévia de validação de ambiente (verificação de conexão USB via ADB, autorização de depuração, binário do Maestro, aplicativo instalado e validação de formato do `.env`).
 * **Relatórios JUnit XML (Proposta Futura):** Emissão padronizada de relatórios em formato JUnit XML para integração direta com dashboards de esteiras contínuas (ainda não implementada; formato HTML-DETAILED já implementado no código).
 * **Organização e Rotação de Evidências:** Automação de retenção e rotação de sessões antigas de evidências em `artifacts/results/` por execução.
-* **QA Intelligent Analyzer Mobile (Proposta Futura):** Integração com motor de análise inteligente para diagnóstico de falhas e suporte a pipelines de CI/CD (ainda não implementada).
