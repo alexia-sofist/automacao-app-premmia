@@ -121,7 +121,7 @@ if ($Tag) {
     # --------------------------------------------------------------------------
     $selectedCount = $allTestFiles.Count
     $FlowPath = "."
-    $TargetName = "Suite Completa (01 a 08)"
+    $TargetName = "Suite Completa ($selectedCount cenario(s))"
     $needsCpf = $true
     $needsPassword = $true
 
@@ -132,8 +132,9 @@ if ($Tag) {
     $pattern = if ($Target -match '^\d+$') { "{0:D2}*.yaml" -f [int]$Target } else { "*$Target*.yaml" }
     $file = $allTestFiles | Where-Object { $_.Name -like $pattern } | Select-Object -First 1
     if (-not $file) {
+        $availableIds = ($allTestFiles | ForEach-Object { if ($_.Name -match '^(\d+)') { $matches[1] } } | Sort-Object -Unique) -join ', '
         Write-Host "[ERRO] Cenario '$Target' nao encontrado em tests/." -ForegroundColor Red
-        Write-Host "Cenarios disponiveis: 01 a 08." -ForegroundColor Yellow
+        Write-Host "Cenarios disponiveis: $availableIds." -ForegroundColor Yellow
         exit 1
     }
     $selectedCount = 1

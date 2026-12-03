@@ -117,6 +117,8 @@ maestro-poc/
      - *Soma de Etapas Não Sobrepostas:* Calculada a partir de passos raiz (`depth == 0`), eliminando a sobreposição de tempo dos subflows.
      - *Duração Acumulada de Comandos:* Somatório aritmético de todos os passos em `commands.json` incluindo comandos agregadores (`runFlow`), sendo naturalmente inflada.
      - *Ressalva Conceitual:* As durações individuais calculadas pelas etapas não sobrepostas não equivalem necessariamente aos tempos oficiais dos cenários informados pelo Maestro.
+9. **Particularidade Funcional de Validação por Perda de Foco (Blur) no Premmia (Entrega 4):**
+   * No aplicativo Premmia, os campos com validação por perda de foco requerem uma interação fora do input (`tapOn` em elemento neutro, como `cpfLabel` ou `otpSubmitInfoText`) em ambos os momentos: tanto para apresentar as mensagens de erro e desabilitar o avanço quanto para atualizar o estado de sucesso (remover a mensagem de erro e habilitar o botão `Continuar`). Essa regra deve ser obrigatoriamente considerada na automação dos fluxos de validação de formulários.
 
 ---
 
