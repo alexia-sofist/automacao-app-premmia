@@ -65,7 +65,8 @@ $KnownScenarios = [System.Collections.Generic.HashSet[string]]::new([System.Stri
     '07-validate-invalid-password',
     '08-validate-successful-login',
     '09-validate-sms-confirmation-screen',
-    '10-validate-sms-confirmation-code-input'
+    '10-validate-sms-confirmation-code-input',
+    '11-validate-invalid-sms-code'
 ) | ForEach-Object { [void]$KnownScenarios.Add($_) }
 
 # Funcao de formatacao com truncamento compativel com PowerShell 5.1

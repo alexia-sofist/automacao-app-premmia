@@ -28,7 +28,7 @@ function Get-FlowContentWithSubflows {
     $allContent = $content + "`n"
 
     $dir = Split-Path $FilePath -Parent
-    $matchesList = [regex]::Matches($content, '(?m)^\s*(?:-\s*runFlow:|\bfile:)\s*([^\r\n#]+\.ya?ml)')
+    $matchesList = [regex]::Matches($content, '(?m)^\s*(?:-\s*runFlow:[ \t]+|\bfile:[ \t]+)([^\r\n#]+\.ya?ml)')
     foreach ($m in $matchesList) {
         $subPath = $m.Groups[1].Value.Trim()
         $resolved = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine($dir, $subPath))
@@ -108,6 +108,7 @@ if ($Tag) {
     $combinedContent = ($matchingFiles | ForEach-Object { Get-FlowContentWithSubflows -FilePath $_.FullName }) -join "`n"
     $needsCpf = ($combinedContent -match 'TEST_CPF')
     $needsPassword = ($combinedContent -match 'TEST_PASSWORD')
+    $needsInvalidSmsCode = ($combinedContent -match 'INVALID_SMS_CODE')
 
     $normalizedTags = $requestedTags -join ','
     $selectedCount = $matchingFiles.Count
@@ -124,6 +125,7 @@ if ($Tag) {
     $TargetName = "Suite Completa ($selectedCount cenario(s))"
     $needsCpf = $true
     $needsPassword = $true
+    $needsInvalidSmsCode = $true
 
 } else {
     # --------------------------------------------------------------------------
@@ -144,10 +146,11 @@ if ($Tag) {
     $combinedContent = Get-FlowContentWithSubflows -FilePath $FlowPath
     $needsCpf = ($combinedContent -match 'TEST_CPF')
     $needsPassword = ($combinedContent -match 'TEST_PASSWORD')
+    $needsInvalidSmsCode = ($combinedContent -match 'INVALID_SMS_CODE')
 }
 
 # Verificacao e carregamento de credenciais necessarias sem expor valores
-if ($needsCpf -or $needsPassword) {
+if ($needsCpf -or $needsPassword -or $needsInvalidSmsCode) {
     $envFile = Join-Path $ProjectRoot ".env"
     if (-not (Test-Path $envFile)) {
         Write-Host "[ERRO] Arquivo .env nao encontrado. Copie .env.example para .env e preencha as credenciais." -ForegroundColor Red
@@ -180,6 +183,18 @@ if ($needsCpf -or $needsPassword) {
             exit 1
         }
         $extraArgs += @("-e", "TEST_PASSWORD=$($envVars['TEST_PASSWORD'])")
+    }
+
+    if ($needsInvalidSmsCode) {
+        if (-not $envVars.ContainsKey("INVALID_SMS_CODE") -or -not $envVars["INVALID_SMS_CODE"]) {
+            Write-Host "[ERRO] INVALID_SMS_CODE obrigatorio mas ausente ou vazio no .env." -ForegroundColor Red
+            exit 1
+        }
+        if ($envVars["INVALID_SMS_CODE"] -notmatch '^[0-9]{6}$') {
+            Write-Host "[ERRO] INVALID_SMS_CODE no .env deve conter exatamente seis digitos numericos." -ForegroundColor Red
+            exit 1
+        }
+        $extraArgs += @("-e", "INVALID_SMS_CODE=$($envVars['INVALID_SMS_CODE'])")
     }
 }
 
