@@ -42,7 +42,7 @@ $ErrorActionPreference = "Stop"
 # -----------------------------------------------------------------------------
 $AllowedActions = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
 @(
-    'launchApp', 'stopApp', 'clearState', 'runFlow', 'tapOnElement',
+    'launchApp', 'stopApp', 'clearState', 'runFlow', 'runScript', 'tapOnElement',
     'inputText', 'eraseText', 'assertVisible', 'assertNotVisible',
     'assertTrue', 'back', 'scroll', 'swipe', 'hideKeyboard',
     'takeScreenshot', 'copyTextFrom', 'pasteText', 'openLink',
@@ -66,7 +66,8 @@ $KnownScenarios = [System.Collections.Generic.HashSet[string]]::new([System.Stri
     '08-validate-successful-login',
     '09-validate-sms-confirmation-screen',
     '10-validate-sms-confirmation-code-input',
-    '11-validate-invalid-sms-code'
+    '11-validate-invalid-sms-code',
+    '12-validate-complete-login'
 ) | ForEach-Object { [void]$KnownScenarios.Add($_) }
 
 # Funcao de formatacao com truncamento compativel com PowerShell 5.1
@@ -105,6 +106,10 @@ function Sanitize-ScenarioIdentifier {
     $trimmed = $RawName.Trim()
     if ($KnownScenarios.Contains($trimmed)) {
         return $trimmed
+    }
+    # Unificacao de identificadores tecnicos de etapas do cenario 12
+    if ($trimmed -match '^12-validate-complete-login' -or $trimmed -match 'complete-login-stage') {
+        return '12-validate-complete-login'
     }
     # Permitir nomes sinteticos seguros (alfanumericos e tracos, max 50 chars, sem barras/dados sensiveis)
     if ($trimmed -match '^[a-zA-Z0-9_\-]{1,50}$') {
@@ -147,7 +152,7 @@ function Classify-TechnicalFailure {
         return "SCROLL_OR_NAVIGATION_FAILURE"
     } elseif ($lower -match 'launch|stop|clear') {
         return "APP_LIFECYCLE_FAILURE"
-    } elseif ($lower -match 'runflow') {
+    } elseif ($lower -match 'runflow|runscript') {
         return "SUBFLOW_FAILURE"
     } else {
         return "TECHNICAL_EXECUTION_FAILURE"
@@ -288,7 +293,16 @@ if ($hasConsistentTotals) {
 # Presenca de manifestos tecnicos NUNCA e contabilizada como aprovacao funcional.
 $manifestFiles = Get-ChildItem -Path $SessionPath -Filter "manifest.json" -Recurse -File -ErrorAction SilentlyContinue
 $scenariosWithEvidenceCount = if ($manifestFiles) {
-    @($manifestFiles | Select-Object -ExpandProperty DirectoryName -Unique).Count
+    $evidenceDirs = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+    foreach ($mf in $manifestFiles) {
+        $dirName = Split-Path $mf.DirectoryName -Leaf
+        if ($dirName -match '^12-validate-complete-login' -or $dirName -match 'complete-login-stage') {
+            [void]$evidenceDirs.Add('12-validate-complete-login')
+        } else {
+            [void]$evidenceDirs.Add($dirName)
+        }
+    }
+    $evidenceDirs.Count
 } else {
     0
 }
@@ -398,12 +412,20 @@ if ($commandsFiles) {
             $durationSource = "COMMANDS_NON_OVERLAPPING_STEPS"
         }
 
-        $scenariosList.Add([PSCustomObject]@{
-            ScenarioId = $sanitizedFlowName
-            DurationMs = $resolvedScenarioMs
-            DurationFormatted = Format-DurationMs -Milliseconds $resolvedScenarioMs
-            Source = $durationSource
-        })
+        $existing = $scenariosList | Where-Object { $_.ScenarioId -eq $sanitizedFlowName }
+        if ($existing) {
+            if ($resolvedScenarioMs -ne $null) {
+                $existing.DurationMs = if ($existing.DurationMs -ne $null) { $existing.DurationMs + $resolvedScenarioMs } else { $resolvedScenarioMs }
+                $existing.DurationFormatted = Format-DurationMs -Milliseconds $existing.DurationMs
+            }
+        } else {
+            $scenariosList.Add([PSCustomObject]@{
+                ScenarioId = $sanitizedFlowName
+                DurationMs = $resolvedScenarioMs
+                DurationFormatted = Format-DurationMs -Milliseconds $resolvedScenarioMs
+                Source = $durationSource
+            })
+        }
     }
 }
 

@@ -110,6 +110,19 @@ Solicitar intervenção humana somente quando houver:
 - Risco de segurança ou exposição de informações.
 - Operação sensível ou permissão obrigatória da ferramenta.
 
+### 6.3. Eficiência operacional
+
+- Utilizar ferramentas nativas de leitura, busca e edição como primeira opção.
+- Não utilizar o shell para operações que possam ser realizadas pelas ferramentas nativas.
+- Não consultar datas de arquivos, metadados, históricos de commits ou sessões antigas sem dependência técnica concreta.
+- Não realizar verificações preventivas que não estejam relacionadas aos critérios de aceite.
+- Considerar as informações já confirmadas no contexto atual como referência, evitando novas consultas sem evidência de mudança.
+- Consolidar operações relacionadas quando isso reduzir chamadas sem ampliar permissões.
+- Respeitar as políticas persistentes de autorização previamente aprovadas.
+- Nunca criar, alterar ou ampliar permissões autonomamente.
+- Encerrar a implementação quando os critérios de aceite forem atendidos, sem iniciar investigações complementares.
+- Priorizar a redução do número de intervenções humanas, sem comprometer a segurança ou a qualidade técnica.
+
 **Não modificar políticas de segurança ou permissões para evitar solicitações de autorização.**
 
 ---

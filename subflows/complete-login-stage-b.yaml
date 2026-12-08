@@ -1,0 +1,86 @@
+appId: com.brapp.work
+---
+# ==============================================================================
+# Cenário 12 — Etapa B: Preenchimento do OTP, submissão e validação da Home
+# Execução técnica complementar pelo Maestro com o aplicativo já na tela SMS.
+# ==============================================================================
+
+# Passo 1: Recarregar os Page Objects necessários caso ainda não carregados
+- runFlow:
+    when:
+      true: ${typeof output === 'undefined' || typeof output.authentication === 'undefined' || typeof output.home === 'undefined'}
+    file: load-pages.yaml
+
+# Passo 2: Confirmar a permanência na tela de confirmação SMS
+- extendedWaitUntil:
+    visible:
+      id: ${output.authentication.otpCodeInput}
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.authentication.otpCodeInput}
+
+# Passo 3: Limpeza preventiva de código residual no campo
+- runFlow:
+    when:
+      visible:
+        id: ${output.authentication.otpCodeInput}
+        text: '.+'
+    commands:
+      - tapOn:
+          id: ${output.authentication.otpCodeInput}
+      - eraseText
+      - tapOn:
+          id: ${output.authentication.otpSubmitInfoText}
+
+# Passo 4: Preenchimento do código no campo de entrada utilizando MAESTRO_OTP_CODE
+- tapOn:
+    id: ${output.authentication.otpCodeInput}
+- eraseText
+- inputText: ${MAESTRO_OTP_CODE}
+
+# Passo 5: Confirmação de preenchimento de 6 dígitos no campo sem expor o código nas asserções
+- assertVisible:
+    id: ${output.authentication.otpCodeInput}
+    text: '.{6}'
+
+# Passo 6: Disparo de perda de foco (blur) tocando no elemento neutro mapeado
+- tapOn:
+    id: ${output.authentication.otpSubmitInfoText}
+
+# Passo 7: Validações pré-submissão: ausência de erro e botão Continuar habilitado
+- assertNotVisible: ${output.authentication.otpInvalidCodeError}
+
+- assertVisible:
+    id: ${output.authentication.otpContinueButton}
+    enabled: true
+
+# Passo 8: Realizar uma única submissão (acionamento do botão Continuar)
+- tapOn:
+    id: ${output.authentication.otpContinueButton}
+
+# Passo 9: Espera condicional pelo encerramento da tela de confirmação SMS
+- extendedWaitUntil:
+    notVisible:
+      id: ${output.authentication.otpCodeInput}
+    timeout: 25000
+
+- assertNotVisible:
+    id: ${output.authentication.otpCodeInput}
+
+# Passo 10: Preservar as asserções existentes da Home autenticada por seletores comprovados por ID
+- extendedWaitUntil:
+    visible:
+      id: ${output.home.homeHeaderContainer}
+    timeout: 20000
+
+- extendedWaitUntil:
+    visible:
+      id: ${output.home.authenticatedIndicator}
+    timeout: 10000
+
+- assertVisible:
+    id: ${output.home.homeHeaderContainer}
+
+- assertVisible:
+    id: ${output.home.authenticatedIndicator}

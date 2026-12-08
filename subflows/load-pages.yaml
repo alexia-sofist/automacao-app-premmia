@@ -4,3 +4,4 @@ appId: com.brapp.work
 # Disponibiliza os seletores mapeados em JavaScript no escopo global do Maestro
 - runScript: ../pages/onboarding.js
 - runScript: ../pages/authentication.js
+- runScript: ../pages/home.js
