@@ -11,7 +11,7 @@ tags:
 - runFlow: ../../subflows/navigate-to-sms-confirmation.yaml
 
 # Definição da massa de teste negativa parametrizável de seis dígitos
-- evalScript: "${output.invalidSmsCode = String(INVALID_SMS_CODE)}"
+- evalScript: "${output.invalidSmsCode = String(MAESTRO_INVALID_SMS_CODE)}"
 - evalScript: "${output.invalidSmsCodeRegex = '.*' + output.invalidSmsCode + '.*'}"
 
 # ==============================================================================

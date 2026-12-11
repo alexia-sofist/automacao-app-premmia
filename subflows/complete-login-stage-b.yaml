@@ -68,7 +68,46 @@ appId: com.brapp.work
 - assertNotVisible:
     id: ${output.authentication.otpCodeInput}
 
-# Passo 10: Preservar as asserções existentes da Home autenticada por seletores comprovados por ID
+# Passo 10: Sincronização condicional da Home e tratamento do popup promocional
+# 10.1: Aguardar visibilidade do cabeçalho da Home OU do botão de fechamento do popup
+- extendedWaitUntil:
+    visible:
+      id: ${output.home.homeHeaderContainer + '|' + output.home.homePopupCloseButton}
+    timeout: 20000
+
+# 10.2: Caso o botão de fechamento esteja visível, acioná-lo e aguardar desaparecimento do modal
+- runFlow:
+    when:
+      visible:
+        id: ${output.home.homePopupCloseButton}
+    commands:
+      - tapOn:
+          id: ${output.home.homePopupCloseButton}
+      - extendedWaitUntil:
+          notVisible:
+            id: ${output.home.homePopupModal}
+          timeout: 10000
+
+# 10.3: Aguardar visibilidade do avatar autenticado OU do botão de fechamento do popup
+- extendedWaitUntil:
+    visible:
+      id: ${output.home.authenticatedIndicator + '|' + output.home.homePopupCloseButton}
+    timeout: 10000
+
+# 10.4: Caso o botão de fechamento esteja visível, acioná-lo e aguardar desaparecimento do modal
+- runFlow:
+    when:
+      visible:
+        id: ${output.home.homePopupCloseButton}
+    commands:
+      - tapOn:
+          id: ${output.home.homePopupCloseButton}
+      - extendedWaitUntil:
+          notVisible:
+            id: ${output.home.homePopupModal}
+          timeout: 10000
+
+# 10.5: Aguardar os elementos obrigatórios da Home e preservar as asserções finais
 - extendedWaitUntil:
     visible:
       id: ${output.home.homeHeaderContainer}

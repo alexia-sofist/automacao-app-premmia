@@ -10,6 +10,10 @@ output.home = {
 
   // Indicador de perfil e sessão autenticada (comprovado via hierarquia)
   profileHeaderAvatarButton: 'profile-header-avatar-button',
-  authenticatedIndicator: 'profile-header-avatar-button'
+  authenticatedIndicator: 'profile-header-avatar-button',
+
+  // Modal promocional exibido na Home (comprovados via hierarquia)
+  homePopupModal: 'home-popup-modal',
+  homePopupCloseButton: 'home-popup-close-button'
 };
 

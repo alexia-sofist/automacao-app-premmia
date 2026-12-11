@@ -1,0 +1,1142 @@
+/**
+ * runner/runner.test.mts
+ * Testes unitários para o runner TypeScript do Maestro.
+ * Execução: node --test runner/runner.test.mts
+ */
+
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import fs from 'node:fs';
+import { EventEmitter } from 'node:events';
+import { fileURLToPath } from 'node:url';
+
+import {
+  validateScenarioTarget,
+  findScenarioFile,
+  ScenarioSelectionError,
+} from './scenario-selector.mts';
+import {
+  runPreflight,
+  getFlowContentWithSubflows,
+  PreflightError,
+} from './preflight.mts';
+import {
+  resolveMaestroExecutable,
+  filterChildEnv,
+  buildMaestroCommand,
+  executeMaestro,
+  validateSafeArgument,
+  MaestroExecutionError,
+  ALLOWED_CHILD_MAESTRO_VARS,
+} from './maestro-process.mts';
+import {
+  generateSessionId,
+  formatDuration,
+  runScenario,
+} from './runner.mts';
+import type { ScenarioInfo } from './types.mts';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const projectRoot = path.resolve(__dirname, '..');
+
+// Helper para criar child process simulado
+function createMockChildProcess(options: {
+  exitCode?: number;
+  emitError?: Error | null;
+  syncThrow?: boolean;
+  delayMs?: number;
+} = {}) {
+  const { exitCode = 0, emitError = null, syncThrow = false, delayMs = 5 } = options;
+
+  if (syncThrow) {
+    throw new Error('Falha sincrona de spawn');
+  }
+
+  const child = new EventEmitter() as any;
+  child.stdout = new EventEmitter();
+  child.stderr = new EventEmitter();
+  child.pid = 99999;
+  child.kill = () => true;
+
+  setTimeout(() => {
+    if (emitError) {
+      child.emit('error', emitError);
+    } else {
+      child.emit('close', exitCode);
+    }
+  }, delayMs);
+
+  return child;
+}
+
+describe('Seleção válida e inválida de cenário', () => {
+  it('deve aceitar e normalizar ID "02"', () => {
+    const id = validateScenarioTarget('02');
+    assert.strictEqual(id, '02');
+  });
+
+  it('deve aceitar e normalizar ID numérico "2" para "02"', () => {
+    const id = validateScenarioTarget('2');
+    assert.strictEqual(id, '02');
+  });
+
+  it('deve aceitar IDs válidos entre 01 e 12', () => {
+    for (let i = 1; i <= 12; i++) {
+      const input = String(i);
+      const expected = String(i).padStart(2, '0');
+      assert.strictEqual(validateScenarioTarget(input), expected);
+    }
+  });
+
+  it('deve aceitar e normalizar identificadores do cenário 12 ("12", "012", "12-validate-complete-login")', () => {
+    assert.strictEqual(validateScenarioTarget('12'), '12');
+    assert.strictEqual(validateScenarioTarget('012'), '12');
+    assert.strictEqual(validateScenarioTarget('12-validate-complete-login'), '12');
+  });
+
+  it('deve rejeitar alvo ausente ou vazio', () => {
+    for (const empty of [undefined, '', '   ']) {
+      assert.throws(
+        () => validateScenarioTarget(empty as string),
+        (err: any) => {
+          assert.ok(err instanceof ScenarioSelectionError);
+          assert.strictEqual(err.code, 'TARGET_MISSING');
+          return true;
+        }
+      );
+    }
+  });
+
+  it('deve rejeitar IDs numéricos fora da faixa permitida (00, 13, 99)', () => {
+    for (const outOfRange of ['00', '0', '13', '99']) {
+      assert.throws(
+        () => validateScenarioTarget(outOfRange),
+        (err: any) => {
+          assert.ok(err instanceof ScenarioSelectionError);
+          assert.strictEqual(err.code, 'OUT_OF_RANGE');
+          return true;
+        }
+      );
+    }
+  });
+
+  it('deve localizar com sucesso o arquivo do cenário 02 na estrutura real', () => {
+    const scenario = findScenarioFile('02', projectRoot);
+    assert.strictEqual(scenario.id, '02');
+    assert.ok(scenario.name.includes('02-validate-cpf-mask'));
+    assert.ok(scenario.filePath.endsWith('.yaml'));
+    assert.ok(fs.existsSync(scenario.filePath));
+  });
+
+  it('deve localizar com sucesso o arquivo do cenário 12 na estrutura real', () => {
+    const scenario = findScenarioFile('12', projectRoot);
+    assert.strictEqual(scenario.id, '12');
+    assert.ok(scenario.name.includes('12-validate-complete-login'));
+    assert.ok(scenario.filePath.endsWith('.yaml'));
+    assert.ok(fs.existsSync(scenario.filePath));
+  });
+
+  it('deve lançar erro com lista de cenários disponíveis se o arquivo não for encontrado', () => {
+    assert.throws(
+      () => findScenarioFile('99', projectRoot),
+      (err: any) => {
+        assert.ok(err instanceof ScenarioSelectionError);
+        assert.strictEqual(err.code, 'SCENARIO_NOT_FOUND');
+        assert.ok(err.message.includes('Cenarios disponiveis'));
+        assert.ok(err.message.includes('12'));
+        return true;
+      }
+    );
+  });
+});
+
+describe('Rejeição explícita de opções não suportadas nesta etapa', () => {
+  it('deve rejeitar explicitamente execução de "all" e "suite"', () => {
+    for (const target of ['all', 'ALL', 'suite', 'SUITE']) {
+      assert.throws(
+        () => validateScenarioTarget(target),
+        (err: any) => {
+          assert.ok(err instanceof ScenarioSelectionError);
+          assert.strictEqual(err.code, 'ALL_NOT_SUPPORTED');
+          assert.ok(err.message.includes("'all'"));
+          return true;
+        }
+      );
+    }
+  });
+
+  it('deve rejeitar explicitamente execução por tags', () => {
+    for (const tagTarget of ['--tag=smoke', '-Tag', '-t', 'tags', 'authentication,cpf']) {
+      assert.throws(
+        () => validateScenarioTarget(tagTarget),
+        (err: any) => {
+          assert.ok(err instanceof ScenarioSelectionError);
+          assert.strictEqual(err.code, 'TAGS_NOT_SUPPORTED');
+          assert.ok(err.message.includes('tags'));
+          return true;
+        }
+      );
+    }
+  });
+});
+
+describe('Construção segura da execução do Maestro e eliminação de DEP0190', () => {
+  const dummyScenario: ScenarioInfo = {
+    id: '02',
+    name: '02-validate-cpf-mask',
+    fileName: '02-validate-cpf-mask.yaml',
+    filePath: path.resolve(projectRoot, 'tests', 'authentication', '02-validate-cpf-mask.yaml'),
+  };
+
+  it('deve resolver executável .bat no Windows e binary no Unix', () => {
+    const unixExec = resolveMaestroExecutable('linux');
+    assert.strictEqual(unixExec, 'maestro');
+
+    const winExec = resolveMaestroExecutable('win32');
+    assert.ok(winExec.toLowerCase().endsWith('.bat'));
+  });
+
+  it('deve configurar shell: false no Windows invocando cmd.exe explicitamente (sem DEP0190)', () => {
+    const cmdWin = buildMaestroCommand({
+      scenario: dummyScenario,
+      reportPath: 'C:\\artifacts\\results\\session\\report.html',
+      sessionDir: 'C:\\artifacts\\results\\session',
+      extraArgs: ['-e', 'CLEAR_STATE=false'],
+      platform: 'win32',
+      sourceEnv: { ComSpec: 'C:\\Windows\\System32\\cmd.exe' },
+    });
+
+    // Ausência da combinação depreciada DEP0190
+    assert.strictEqual(cmdWin.options.shell, false);
+    assert.strictEqual(cmdWin.executable, 'C:\\Windows\\System32\\cmd.exe');
+    assert.strictEqual(cmdWin.args[0], '/d');
+    assert.strictEqual(cmdWin.args[1], '/s');
+    assert.strictEqual(cmdWin.args[2], '/c');
+    assert.ok(cmdWin.args[3].toLowerCase().endsWith('.bat'));
+    assert.ok(cmdWin.args.includes('test'));
+    assert.ok(cmdWin.args.includes('--no-ansi'));
+  });
+
+  it('deve configurar shell: false no Unix executando o binário maestro diretamente', () => {
+    const cmdUnix = buildMaestroCommand({
+      scenario: dummyScenario,
+      reportPath: '/artifacts/results/session/report.html',
+      sessionDir: '/artifacts/results/session',
+      extraArgs: ['-e', 'CLEAR_STATE=false'],
+      platform: 'linux',
+    });
+
+    assert.strictEqual(cmdUnix.options.shell, false);
+    assert.strictEqual(cmdUnix.executable, 'maestro');
+    assert.strictEqual(cmdUnix.args[0], 'test');
+    assert.strictEqual(cmdUnix.args[1], '--no-ansi');
+  });
+
+  it('deve suportar caminhos com espaços de forma segura', () => {
+    const spaceReportPath = 'C:\\Meus Projetos\\maestro-poc\\artifacts\\results\\session\\report.html';
+    const spaceSessionDir = 'C:\\Meus Projetos\\maestro-poc\\artifacts\\results\\session';
+
+    const cmd = buildMaestroCommand({
+      scenario: dummyScenario,
+      reportPath: spaceReportPath,
+      sessionDir: spaceSessionDir,
+      extraArgs: ['-e', 'CLEAR_STATE=false'],
+      platform: 'win32',
+    });
+
+    assert.ok(cmd.args.includes(`--output=${spaceReportPath}`));
+    assert.ok(cmd.args.includes(`--test-output-dir=${spaceSessionDir}`));
+    assert.strictEqual(cmd.options.shell, false);
+  });
+
+  it('deve validar e rejeitar caracteres perigosos do shell em argumentos', () => {
+    const dangerousArgs = [
+      'arg&echo hacked',
+      'arg|dir',
+      'arg>output.txt',
+      'arg<input.txt',
+      'arg%PATH%',
+      'arg^carets',
+      'arg"quotes',
+      'arg\nnewline',
+      'arg\rcarriage',
+    ];
+
+    for (const dangerous of dangerousArgs) {
+      assert.throws(
+        () => validateSafeArgument(dangerous),
+        (err: any) => {
+          assert.ok(err instanceof MaestroExecutionError);
+          assert.strictEqual(err.code, 'UNSAFE_SHELL_CHARACTERS');
+          return true;
+        }
+      );
+    }
+  });
+
+  it('deve filtrar variáveis de ambiente e encaminhar apenas variáveis autorizadas ao processo filho', () => {
+    const sourceEnv: NodeJS.ProcessEnv = {
+      PATH: 'C:\\bin;C:\\Windows',
+      JAVA_HOME: 'C:\\java',
+      SUPER_SECRET_TOKEN: 'sensitive-token-12345',
+      TEST_PASSWORD: 'secret-password-xyz',
+      API_KEY: 'secret-key-999',
+      MAESTRO_UNAUTHORIZED: 'danger-val',
+      MAESTRO_CUSTOM_FLAG: 'custom_value',
+    };
+
+    const explicitChildEnv = {
+      MAESTRO_TEST_CPF: '01234567890',
+      MAESTRO_FORBIDDEN: 'should-not-pass',
+    };
+
+    const filtered = filterChildEnv(sourceEnv, explicitChildEnv);
+    assert.strictEqual(filtered.PATH, 'C:\\bin;C:\\Windows');
+    assert.strictEqual(filtered.JAVA_HOME, 'C:\\java');
+    assert.strictEqual(filtered.MAESTRO_TEST_CPF, '01234567890');
+    // Não herda variáveis não autorizadas do parent env
+    assert.strictEqual(filtered.MAESTRO_UNAUTHORIZED, undefined);
+    assert.strictEqual(filtered.MAESTRO_CUSTOM_FLAG, undefined);
+    assert.strictEqual(filtered.SUPER_SECRET_TOKEN, undefined);
+    assert.strictEqual(filtered.TEST_PASSWORD, undefined);
+    assert.strictEqual(filtered.API_KEY, undefined);
+    // Não encaminha variáveis fora da lista explícita permitida
+    assert.strictEqual(filtered.MAESTRO_FORBIDDEN, undefined);
+  });
+});
+
+describe('Proteção de dados sensíveis e preflight', () => {
+  const dummyScenario: ScenarioInfo = {
+    id: '02',
+    name: '02-validate-cpf-mask',
+    fileName: '02-validate-cpf-mask.yaml',
+    filePath: path.resolve(projectRoot, 'tests', 'authentication', '02-validate-cpf-mask.yaml'),
+  };
+
+  it('preflight do cenário 02 não deve exigir credenciais sensíveis e deve definir CLEAR_STATE=false por padrão', () => {
+    const preflight = runPreflight(dummyScenario.filePath, {}, false);
+    assert.strictEqual(preflight.needsCpf, false);
+    assert.strictEqual(preflight.needsPassword, false);
+    assert.strictEqual(preflight.needsInvalidSmsCode, false);
+    assert.deepStrictEqual(preflight.extraArgs, ['-e', 'CLEAR_STATE=false']);
+    assert.deepStrictEqual(preflight.childEnv, {});
+  });
+
+  it('preflight deve aplicar CLEAR_STATE=true quando solicitado', () => {
+    const preflight = runPreflight(dummyScenario.filePath, {}, true);
+    assert.deepStrictEqual(preflight.extraArgs, ['-e', 'CLEAR_STATE=true']);
+  });
+
+  it('cenários sem credenciais não recebem dados sensíveis no childEnv ou argumentos', () => {
+    const fullEnv = {
+      TEST_CPF: '12345678901',
+      TEST_PASSWORD: '123456',
+      INVALID_SMS_CODE: '654321',
+    };
+    const preflight = runPreflight(dummyScenario.filePath, fullEnv, false);
+    assert.strictEqual(preflight.needsCpf, false);
+    assert.strictEqual(preflight.needsPassword, false);
+    assert.strictEqual(preflight.needsInvalidSmsCode, false);
+    assert.strictEqual(preflight.childEnv.MAESTRO_TEST_CPF, undefined);
+    assert.strictEqual(preflight.childEnv.MAESTRO_TEST_PASSWORD, undefined);
+    assert.strictEqual(preflight.childEnv.MAESTRO_INVALID_SMS_CODE, undefined);
+  });
+
+  it('cenários com credenciais recebem somente as variáveis necessárias considerando subflows', () => {
+    const fullEnv = {
+      TEST_CPF: '12345678901',
+      TEST_PASSWORD: '123456',
+      INVALID_SMS_CODE: '654321',
+    };
+
+    // Cenário 06: apenas CPF
+    const sc06Path = path.resolve(projectRoot, 'tests', 'authentication', '06-navigate-to-password-screen.yaml');
+    const p06 = runPreflight(sc06Path, fullEnv);
+    assert.strictEqual(p06.needsCpf, true);
+    assert.strictEqual(p06.needsPassword, false);
+    assert.strictEqual(p06.needsInvalidSmsCode, false);
+    assert.strictEqual(p06.childEnv.MAESTRO_TEST_CPF, '12345678901');
+    assert.strictEqual(p06.childEnv.MAESTRO_TEST_PASSWORD, undefined);
+    assert.strictEqual(p06.childEnv.MAESTRO_INVALID_SMS_CODE, undefined);
+
+    // Cenário 07: utiliza navigate-to-password.yaml (apenas CPF)
+    const sc07Path = path.resolve(projectRoot, 'tests', 'authentication', '07-validate-invalid-password.yaml');
+    const p07 = runPreflight(sc07Path, fullEnv);
+    assert.strictEqual(p07.needsCpf, true);
+    assert.strictEqual(p07.needsPassword, false);
+    assert.strictEqual(p07.needsInvalidSmsCode, false);
+    assert.strictEqual(p07.childEnv.MAESTRO_TEST_CPF, '12345678901');
+    assert.strictEqual(p07.childEnv.MAESTRO_TEST_PASSWORD, undefined);
+
+    // Cenário 08: CPF e Senha
+    const sc08Path = path.resolve(projectRoot, 'tests', 'authentication', '08-validate-successful-login.yaml');
+    const p08 = runPreflight(sc08Path, fullEnv);
+    assert.strictEqual(p08.needsCpf, true);
+    assert.strictEqual(p08.needsPassword, true);
+    assert.strictEqual(p08.needsInvalidSmsCode, false);
+    assert.strictEqual(p08.childEnv.MAESTRO_TEST_CPF, '12345678901');
+    assert.strictEqual(p08.childEnv.MAESTRO_TEST_PASSWORD, '123456');
+    assert.strictEqual(p08.childEnv.MAESTRO_INVALID_SMS_CODE, undefined);
+
+    // Cenário 11: CPF, Senha e Código SMS inválido
+    const sc11Path = path.resolve(projectRoot, 'tests', 'authentication', '11-validate-invalid-sms-code.yaml');
+    const p11 = runPreflight(sc11Path, fullEnv);
+    assert.strictEqual(p11.needsCpf, true);
+    assert.strictEqual(p11.needsPassword, true);
+    assert.strictEqual(p11.needsInvalidSmsCode, true);
+    assert.strictEqual(p11.childEnv.MAESTRO_TEST_CPF, '12345678901');
+    assert.strictEqual(p11.childEnv.MAESTRO_TEST_PASSWORD, '123456');
+    assert.strictEqual(p11.childEnv.MAESTRO_INVALID_SMS_CODE, '654321');
+  });
+
+  it('credenciais ausentes ou inválidas impedem a inicialização', () => {
+    const sc06Path = path.resolve(projectRoot, 'tests', 'authentication', '06-navigate-to-password-screen.yaml');
+    const sc08Path = path.resolve(projectRoot, 'tests', 'authentication', '08-validate-successful-login.yaml');
+    const sc11Path = path.resolve(projectRoot, 'tests', 'authentication', '11-validate-invalid-sms-code.yaml');
+
+    // TEST_CPF ausente
+    assert.throws(
+      () => runPreflight(sc06Path, {}),
+      (err: any) => {
+        assert.ok(err instanceof PreflightError);
+        assert.strictEqual(err.code, 'MISSING_CONFIG');
+        assert.ok(err.message.includes('TEST_CPF obrigatorio'));
+        return true;
+      }
+    );
+
+    // TEST_CPF com formato inválido (menos de 11 dígitos)
+    assert.throws(
+      () => runPreflight(sc06Path, { TEST_CPF: '12345' }),
+      (err: any) => {
+        assert.ok(err instanceof PreflightError);
+        assert.strictEqual(err.code, 'INVALID_CONFIG');
+        assert.ok(err.message.includes('11 digitos numericos'));
+        assert.ok(!err.message.includes('12345')); // Não expõe o valor
+        return true;
+      }
+    );
+
+    // TEST_PASSWORD ausente no cenário 08
+    assert.throws(
+      () => runPreflight(sc08Path, { TEST_CPF: '12345678901' }),
+      (err: any) => {
+        assert.ok(err instanceof PreflightError);
+        assert.strictEqual(err.code, 'MISSING_CONFIG');
+        assert.ok(err.message.includes('TEST_PASSWORD obrigatorio'));
+        return true;
+      }
+    );
+
+    // TEST_PASSWORD com formato inválido (não 6 dígitos)
+    assert.throws(
+      () => runPreflight(sc08Path, { TEST_CPF: '12345678901', TEST_PASSWORD: '1234' }),
+      (err: any) => {
+        assert.ok(err instanceof PreflightError);
+        assert.strictEqual(err.code, 'INVALID_CONFIG');
+        assert.ok(err.message.includes('seis digitos numericos'));
+        assert.ok(!err.message.includes('1234')); // Não expõe o valor
+        return true;
+      }
+    );
+
+    // INVALID_SMS_CODE ausente no cenário 11
+    assert.throws(
+      () => runPreflight(sc11Path, { TEST_CPF: '12345678901', TEST_PASSWORD: '123456' }),
+      (err: any) => {
+        assert.ok(err instanceof PreflightError);
+        assert.strictEqual(err.code, 'MISSING_CONFIG');
+        assert.ok(err.message.includes('INVALID_SMS_CODE obrigatorio'));
+        return true;
+      }
+    );
+
+    // INVALID_SMS_CODE com formato inválido (letras)
+    assert.throws(
+      () => runPreflight(sc11Path, { TEST_CPF: '12345678901', TEST_PASSWORD: '123456', INVALID_SMS_CODE: 'abcdef' }),
+      (err: any) => {
+        assert.ok(err instanceof PreflightError);
+        assert.strictEqual(err.code, 'INVALID_CONFIG');
+        assert.ok(err.message.includes('seis digitos numericos'));
+        assert.ok(!err.message.includes('abcdef')); // Não expõe o valor
+        return true;
+      }
+    );
+
+    // OTP_API_BASE_URL ausente no cenário 12
+    const sc12Path = path.resolve(projectRoot, 'tests', 'authentication', '12-validate-complete-login.yaml');
+    assert.throws(
+      () => runPreflight(sc12Path, { TEST_CPF: '12345678901', TEST_PASSWORD: '123456' }),
+      (err: any) => {
+        assert.ok(err instanceof PreflightError);
+        assert.strictEqual(err.code, 'MISSING_CONFIG');
+        assert.ok(err.message.includes('OTP_API_BASE_URL obrigatorio'));
+        return true;
+      }
+    );
+
+    // OTP_API_BASE_URL inválida (não HTTPS) no cenário 12
+    assert.throws(
+      () => runPreflight(sc12Path, {
+        TEST_CPF: '12345678901',
+        TEST_PASSWORD: '123456',
+        OTP_API_BASE_URL: 'http://api-homologacao.exemplo.com/signin-otp',
+      }),
+      (err: any) => {
+        assert.ok(err instanceof PreflightError);
+        assert.strictEqual(err.code, 'INVALID_CONFIG');
+        assert.ok(err.message.includes('HTTPS'));
+        return true;
+      }
+    );
+  });
+
+  it('preflight do cenário 12 valida configurações e isola childEnv estritamente', () => {
+    const sc12Path = path.resolve(projectRoot, 'tests', 'authentication', '12-validate-complete-login.yaml');
+    const preflight = runPreflight(sc12Path, {
+      TEST_CPF: '01234567890',
+      TEST_PASSWORD: '012345',
+      OTP_API_BASE_URL: 'https://api-homologacao.exemplo.com/signin-otp',
+    });
+
+    assert.strictEqual(preflight.needsCpf, true);
+    assert.strictEqual(preflight.needsPassword, true);
+    assert.strictEqual(preflight.needsOtpApi, true);
+    assert.strictEqual(preflight.childEnv.MAESTRO_TEST_CPF, '01234567890');
+    assert.strictEqual(preflight.childEnv.MAESTRO_TEST_PASSWORD, '012345');
+    // OTP_API_BASE_URL e MAESTRO_OTP_CODE não devem constar no childEnv do preflight
+    assert.strictEqual((preflight.childEnv as any).OTP_API_BASE_URL, undefined);
+    assert.strictEqual((preflight.childEnv as any).MAESTRO_OTP_CODE, undefined);
+  });
+
+  it('zeros à esquerda são rigorosamente preservados', () => {
+    const sc11Path = path.resolve(projectRoot, 'tests', 'authentication', '11-validate-invalid-sms-code.yaml');
+    const preflight = runPreflight(sc11Path, {
+      TEST_CPF: '01234567890',
+      TEST_PASSWORD: '012345',
+      INVALID_SMS_CODE: '001234',
+    });
+
+    assert.strictEqual(preflight.childEnv.MAESTRO_TEST_CPF, '01234567890');
+    assert.strictEqual(preflight.childEnv.MAESTRO_TEST_PASSWORD, '012345');
+    assert.strictEqual(preflight.childEnv.MAESTRO_INVALID_SMS_CODE, '001234');
+  });
+
+  it('nenhum segredo aparece nos argumentos CLI produzidos pelo runner', () => {
+    const sc08Path = path.resolve(projectRoot, 'tests', 'authentication', '08-validate-successful-login.yaml');
+    const secretCpf = '01234567890';
+    const secretPassword = '012345';
+    const preflight = runPreflight(sc08Path, {
+      TEST_CPF: secretCpf,
+      TEST_PASSWORD: secretPassword,
+    });
+
+    const command = buildMaestroCommand({
+      scenario: {
+        id: '08',
+        name: '08-validate-successful-login',
+        fileName: '08-validate-successful-login.yaml',
+        filePath: sc08Path,
+      },
+      reportPath: 'artifacts/results/test/report.html',
+      sessionDir: 'artifacts/results/test',
+      extraArgs: preflight.extraArgs,
+      sourceEnv: { TEST_CPF: secretCpf, TEST_PASSWORD: secretPassword },
+      childEnv: preflight.childEnv,
+    });
+
+    const joinedArgs = command.args.join(' ');
+    assert.ok(!joinedArgs.includes(secretCpf), 'CPF não deve estar nos argumentos');
+    assert.ok(!joinedArgs.includes(secretPassword), 'Senha não deve estar nos argumentos');
+    assert.ok(!joinedArgs.includes('-e TEST_'), 'Não deve haver parâmetros -e para credenciais');
+    assert.ok(!joinedArgs.includes('-e MAESTRO_TEST_'), 'Não deve haver parâmetros -e para variáveis MAESTRO_');
+  });
+
+  it('mantém bloqueio preventivo CREDENTIALS_BLOCKED_FOR_SECURITY para fluxos que ainda contêm variáveis legadas sem prefixo MAESTRO_', () => {
+    const tempFlowPath = path.resolve(projectRoot, 'artifacts', 'temp-legacy-flow.yaml');
+    try {
+      fs.writeFileSync(tempFlowPath, 'appId: com.brapp.work\n---\n- inputText: ${TEST_CPF}\n');
+      assert.throws(
+        () => runPreflight(tempFlowPath, { TEST_CPF: '12345678901' }),
+        (err: any) => {
+          assert.ok(err instanceof PreflightError);
+          assert.strictEqual(err.code, 'CREDENTIALS_BLOCKED_FOR_SECURITY');
+          assert.ok(err.message.includes('TEST_CPF'));
+          assert.ok(err.message.includes('MAESTRO_*'));
+          return true;
+        }
+      );
+    } finally {
+      if (fs.existsSync(tempFlowPath)) {
+        fs.unlinkSync(tempFlowPath);
+      }
+    }
+  });
+
+  it('as referências aos nomes de variáveis nos fluxos 01 a 12 e subflow da etapa B correspondem estritamente ao contrato do runner', () => {
+    for (let i = 1; i <= 12; i++) {
+      const id = String(i).padStart(2, '0');
+      const sc = findScenarioFile(id, projectRoot);
+      const content = getFlowContentWithSubflows(sc.filePath);
+      assert.ok(
+        !/(?<!MAESTRO_)TEST_CPF\b/.test(content),
+        `Cenário ${id} não deve ter TEST_CPF sem prefixo MAESTRO_`
+      );
+      assert.ok(
+        !/(?<!MAESTRO_)TEST_PASSWORD\b/.test(content),
+        `Cenário ${id} não deve ter TEST_PASSWORD sem prefixo MAESTRO_`
+      );
+      assert.ok(
+        !/(?<!MAESTRO_)INVALID_SMS_CODE\b/.test(content),
+        `Cenário ${id} não deve ter INVALID_SMS_CODE sem prefixo MAESTRO_`
+      );
+      assert.ok(
+        !/(?<!MAESTRO_)OTP_CODE\b/.test(content),
+        `Cenário ${id} não deve ter OTP_CODE sem prefixo MAESTRO_`
+      );
+    }
+
+    const stageBPath = path.resolve(projectRoot, 'subflows', 'complete-login-stage-b.yaml');
+    const stageBContent = getFlowContentWithSubflows(stageBPath);
+    assert.ok(
+      !/(?<!MAESTRO_)TEST_CPF\b/.test(stageBContent),
+      'Etapa B não deve ter TEST_CPF sem prefixo MAESTRO_'
+    );
+    assert.ok(
+      !/(?<!MAESTRO_)TEST_PASSWORD\b/.test(stageBContent),
+      'Etapa B não deve ter TEST_PASSWORD sem prefixo MAESTRO_'
+    );
+    assert.ok(
+      !/(?<!MAESTRO_)OTP_CODE\b/.test(stageBContent),
+      'Etapa B não deve ter OTP_CODE sem prefixo MAESTRO_'
+    );
+  });
+
+  it('preflight deve ler subflows recursivamente via getFlowContentWithSubflows', () => {
+    const content = getFlowContentWithSubflows(dummyScenario.filePath);
+    assert.ok(content.length > 0);
+    assert.ok(content.includes('CLEAR_STATE'));
+  });
+});
+
+describe('Propagação de códigos de saída com processos simulados', () => {
+  const dummyCommand = {
+    executable: 'cmd.exe',
+    args: ['/d', '/s', '/c', 'maestro.bat', 'test'],
+    options: { shell: false },
+  };
+
+  it('deve propagar exitCode 0 quando o processo terminar com sucesso', async () => {
+    const mockSpawn = () => createMockChildProcess({ exitCode: 0 });
+    const code = await executeMaestro(dummyCommand, mockSpawn as any);
+    assert.strictEqual(code, 0);
+  });
+
+  it('deve propagar exitCode 1 quando o processo terminar com falha de teste', async () => {
+    const mockSpawn = () => createMockChildProcess({ exitCode: 1 });
+    const code = await executeMaestro(dummyCommand, mockSpawn as any);
+    assert.strictEqual(code, 1);
+  });
+
+  it('deve propagar exitCode arbitrário do child process (ex: 2)', async () => {
+    const mockSpawn = () => createMockChildProcess({ exitCode: 2 });
+    const code = await executeMaestro(dummyCommand, mockSpawn as any);
+    assert.strictEqual(code, 2);
+  });
+});
+
+describe('Tratamento de falhas na inicialização do processo', () => {
+  const dummyCommand = {
+    executable: 'maestro_inexistente',
+    args: ['test'],
+    options: { shell: false },
+  };
+
+  it('deve rejeitar com MaestroExecutionError quando o child process emitir evento de erro (ENOENT)', async () => {
+    const enoent = new Error('spawn maestro ENOENT');
+    (enoent as any).code = 'ENOENT';
+    const mockSpawn = () => createMockChildProcess({ emitError: enoent });
+
+    await assert.rejects(
+      () => executeMaestro(dummyCommand, mockSpawn as any),
+      (err: any) => {
+        assert.ok(err instanceof MaestroExecutionError);
+        assert.strictEqual(err.code, 'PROCESS_ERROR');
+        assert.ok(err.message.includes('ENOENT'));
+        return true;
+      }
+    );
+  });
+
+  it('deve rejeitar com MaestroExecutionError quando spawnFn lançar exceção síncrona', async () => {
+    const mockSpawn = () => createMockChildProcess({ syncThrow: true });
+
+    await assert.rejects(
+      () => executeMaestro(dummyCommand, mockSpawn as any),
+      (err: any) => {
+        assert.ok(err instanceof MaestroExecutionError);
+        assert.strictEqual(err.code, 'SPAWN_FAILED');
+        assert.ok(err.message.includes('Falha sincrona'));
+        return true;
+      }
+    );
+  });
+
+  it('não deve converter silenciosamente falha de inicialização em sucesso no runScenario nem suprimir por return em finally', async () => {
+    const mockSpawn = () => createMockChildProcess({ syncThrow: true });
+    const originalLog = console.log;
+    console.log = () => {};
+
+    try {
+      await assert.rejects(
+        () =>
+          runScenario({
+            target: '02',
+            projectRoot,
+            spawnFn: mockSpawn as any,
+          }),
+        (err: any) => {
+          assert.ok(err instanceof MaestroExecutionError);
+          assert.strictEqual(err.code, 'SPAWN_FAILED');
+          return true;
+        }
+      );
+    } finally {
+      console.log = originalLog;
+    }
+  });
+});
+
+describe('Execução completa via runScenario e formatação da saída', () => {
+  it('deve executar o cenário 08 via runScenario repassando credenciais exclusivamente no env do processo filho', async () => {
+    let capturedOptions: any = null;
+    const mockSpawn = (_cmd: string, _args: readonly string[], options: any) => {
+      capturedOptions = options;
+      return createMockChildProcess({ exitCode: 0, delayMs: 10 });
+    };
+
+    const originalLog = console.log;
+    console.log = () => {};
+    try {
+      const result = await runScenario({
+        target: '08',
+        projectRoot,
+        env: {
+          TEST_CPF: '01234567890',
+          TEST_PASSWORD: '012345',
+          INVALID_SMS_CODE: '001234',
+        },
+        spawnFn: mockSpawn as any,
+      });
+
+      assert.strictEqual(result.exitCode, 0);
+      assert.strictEqual(result.scenario.id, '08');
+      assert.ok(capturedOptions, 'options de spawn deve ser capturado');
+      // Deve conter MAESTRO_TEST_CPF e MAESTRO_TEST_PASSWORD preservando zeros à esquerda
+      assert.strictEqual(capturedOptions.env.MAESTRO_TEST_CPF, '01234567890');
+      assert.strictEqual(capturedOptions.env.MAESTRO_TEST_PASSWORD, '012345');
+      // Cenário 08 NÃO precisa de INVALID_SMS_CODE, então NÃO deve receber MAESTRO_INVALID_SMS_CODE
+      assert.strictEqual(capturedOptions.env.MAESTRO_INVALID_SMS_CODE, undefined);
+      // Não repassa chaves brutas de credenciais
+      assert.strictEqual(capturedOptions.env.TEST_CPF, undefined);
+      assert.strictEqual(capturedOptions.env.TEST_PASSWORD, undefined);
+    } finally {
+      console.log = originalLog;
+    }
+  });
+  it('deve executar o cenário 02 com processo simulado, registrando sessão, evidências e duração', async () => {
+    const mockSpawn = () => createMockChildProcess({ exitCode: 0, delayMs: 10 });
+    const sessionId = 'test_session_20261209_002';
+
+    const capturedLogs: string[] = [];
+    const originalLog = console.log;
+    console.log = (msg: string) => capturedLogs.push(String(msg));
+
+    try {
+      const result = await runScenario({
+        target: '02',
+        projectRoot,
+        sessionId,
+        spawnFn: mockSpawn as any,
+      });
+
+      assert.strictEqual(result.exitCode, 0);
+      assert.strictEqual(result.scenario.id, '02');
+      assert.ok(result.scenario.name.includes('02-validate-cpf-mask'));
+      assert.strictEqual(result.sessionId, sessionId);
+      assert.ok(result.sessionDir.includes(sessionId));
+      assert.ok(result.reportPath.endsWith('report.html'));
+      assert.ok(result.durationMs >= 5);
+      assert.ok(fs.existsSync(result.sessionDir));
+
+      // Validação da formatação do terminal (uma informação por linha, sem [object Object])
+      const fullOutput = capturedLogs.join('\n');
+      assert.ok(!fullOutput.includes('[object Object]'), 'Saída não deve conter [object Object]');
+      assert.ok(capturedLogs.some((l) => l.startsWith('Resultado: PASS')), 'Deve conter linha de Resultado');
+      assert.ok(capturedLogs.some((l) => l.startsWith('Duração: ')), 'Deve conter linha de Duração');
+      assert.ok(capturedLogs.some((l) => l.startsWith('Exit code: 0')), 'Deve conter linha de Exit code');
+      assert.ok(capturedLogs.some((l) => l.startsWith('Relatório: ')), 'Deve conter linha de Relatório');
+    } finally {
+      console.log = originalLog;
+    }
+  });
+
+  it('deve formatar durações de forma legível', () => {
+    assert.strictEqual(formatDuration(500), '0.50s');
+    assert.strictEqual(formatDuration(1500), '1.50s');
+    assert.strictEqual(formatDuration(65000), '1m 5s');
+    assert.strictEqual(formatDuration(125000), '2m 5s');
+  });
+
+  it('deve gerar sessionId no formato yyyy-MM-dd_HHmmss_fff', () => {
+    const date = new Date(2026, 11, 9, 14, 30, 45, 123);
+    const sid = generateSessionId(date);
+    assert.strictEqual(sid, '2026-12-09_143045_123');
+  });
+});
+
+describe('Orquestração da autenticação completa (Cenário 12) em duas etapas com resolução de OTP', () => {
+  const dummy12Env = {
+    TEST_CPF: '01234567890',
+    TEST_PASSWORD: '012345',
+    OTP_API_BASE_URL: 'https://api-homologacao.exemplo.com/signin-otp',
+  };
+
+  const createMockFetch = (otpValue: string = '654321', shouldFail: boolean = false, status: number = 200) => {
+    return (async (_url: string | URL | Request) => {
+      if (shouldFail) {
+        throw new Error('Falha de comunicacao com a API de OTP');
+      }
+      return {
+        ok: status >= 200 && status < 300,
+        status,
+        json: async () => ({ token: otpValue }),
+        text: async () => JSON.stringify({ token: otpValue }),
+      } as any;
+    }) as typeof fetch;
+  };
+
+  it('deve executar a jornada na ordem correta: etapa A, API e etapa B', async () => {
+    const executionOrder: string[] = [];
+    const mockSpawn = (_cmd: string, args: readonly string[]) => {
+      const isStageA = args.some((a) => a.includes('12-validate-complete-login.yaml'));
+      const isStageB = args.some((a) => a.includes('complete-login-stage-b.yaml'));
+      if (isStageA) executionOrder.push('stage-a');
+      if (isStageB) executionOrder.push('stage-b');
+      return createMockChildProcess({ exitCode: 0, delayMs: 5 });
+    };
+
+    const mockFetch = async () => {
+      executionOrder.push('api-otp');
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ token: '654321' }),
+      } as any;
+    };
+
+    const originalLog = console.log;
+    console.log = () => {};
+    try {
+      const result = await runScenario({
+        target: '12',
+        projectRoot,
+        env: dummy12Env,
+        spawnFn: mockSpawn as any,
+        fetchFn: mockFetch as any,
+      });
+
+      assert.strictEqual(result.exitCode, 0);
+      assert.deepStrictEqual(executionOrder, ['stage-a', 'api-otp', 'stage-b']);
+    } finally {
+      console.log = originalLog;
+    }
+  });
+
+  it('deve interromper o fluxo quando a etapa A falhar (não consulta API nem executa etapa B)', async () => {
+    let apiCalled = false;
+    let stageBCalled = false;
+
+    const mockSpawn = (_cmd: string, args: readonly string[]) => {
+      const isStageB = args.some((a) => a.includes('complete-login-stage-b.yaml'));
+      if (isStageB) stageBCalled = true;
+      // Etapa A retorna código de falha do Maestro (ex: 2)
+      return createMockChildProcess({ exitCode: 2, delayMs: 5 });
+    };
+
+    const mockFetch = async () => {
+      apiCalled = true;
+      return { ok: true, status: 200, text: async () => '654321' } as any;
+    };
+
+    const originalLog = console.log;
+    console.log = () => {};
+    try {
+      const result = await runScenario({
+        target: '12',
+        projectRoot,
+        env: dummy12Env,
+        spawnFn: mockSpawn as any,
+        fetchFn: mockFetch as any,
+      });
+
+      assert.strictEqual(result.exitCode, 2, 'Preserva exit code da etapa A');
+      assert.strictEqual(apiCalled, false, 'API não deve ser consultada se etapa A falhar');
+      assert.strictEqual(stageBCalled, false, 'Etapa B não deve ser executada se etapa A falhar');
+      assert.ok(result.stageAReportPath?.endsWith('report-stage-a.html'));
+      assert.strictEqual(result.stageBReportPath, undefined);
+    } finally {
+      console.log = originalLog;
+    }
+  });
+
+  it('deve interromper o fluxo quando a API falhar (não executa etapa B e retorna exit code não zero)', async () => {
+    let stageBCalled = false;
+    const mockSpawn = (_cmd: string, args: readonly string[]) => {
+      const isStageB = args.some((a) => a.includes('complete-login-stage-b.yaml'));
+      if (isStageB) stageBCalled = true;
+      return createMockChildProcess({ exitCode: 0, delayMs: 5 });
+    };
+
+    const mockFetch = createMockFetch('654321', true); // Falha de rede/comunicação
+
+    const originalLog = console.log;
+    console.log = () => {};
+    try {
+      const result = await runScenario({
+        target: '12',
+        projectRoot,
+        env: dummy12Env,
+        spawnFn: mockSpawn as any,
+        fetchFn: mockFetch as any,
+      });
+
+      assert.strictEqual(result.exitCode, 1);
+      assert.strictEqual(stageBCalled, false, 'Etapa B não deve ser executada se a API falhar');
+      assert.ok(result.stageAReportPath?.endsWith('report-stage-a.html'));
+      assert.strictEqual(result.stageBReportPath, undefined);
+    } finally {
+      console.log = originalLog;
+    }
+  });
+
+  it('deve interromper o fluxo quando a API retornar OTP em formato inválido', async () => {
+    let stageBCalled = false;
+    const mockSpawn = (_cmd: string, args: readonly string[]) => {
+      const isStageB = args.some((a) => a.includes('complete-login-stage-b.yaml'));
+      if (isStageB) stageBCalled = true;
+      return createMockChildProcess({ exitCode: 0, delayMs: 5 });
+    };
+
+    const mockFetch = createMockFetch('123'); // Menos de 6 dígitos
+
+    const originalLog = console.log;
+    console.log = () => {};
+    try {
+      const result = await runScenario({
+        target: '12',
+        projectRoot,
+        env: dummy12Env,
+        spawnFn: mockSpawn as any,
+        fetchFn: mockFetch as any,
+      });
+
+      assert.strictEqual(result.exitCode, 1);
+      assert.strictEqual(stageBCalled, false);
+    } finally {
+      console.log = originalLog;
+    }
+  });
+
+  it('deve propagar falha da etapa B preservando o exit code retornado pelo Maestro', async () => {
+    let spawnCount = 0;
+    const mockSpawn = () => {
+      spawnCount++;
+      if (spawnCount === 1) {
+        // Etapa A passa
+        return createMockChildProcess({ exitCode: 0, delayMs: 5 });
+      }
+      // Etapa B falha com exit code específico (ex: 3)
+      return createMockChildProcess({ exitCode: 3, delayMs: 5 });
+    };
+
+    const mockFetch = createMockFetch('654321');
+
+    const originalLog = console.log;
+    console.log = () => {};
+    try {
+      const result = await runScenario({
+        target: '12',
+        projectRoot,
+        env: dummy12Env,
+        spawnFn: mockSpawn as any,
+        fetchFn: mockFetch as any,
+      });
+
+      assert.strictEqual(result.exitCode, 3, 'Deve propagar exatamente o exit code da etapa B');
+      assert.ok(result.stageAReportPath?.endsWith('report-stage-a.html'));
+      assert.ok(result.stageBReportPath?.endsWith('report-stage-b.html'));
+    } finally {
+      console.log = originalLog;
+    }
+  });
+
+  it('deve considerar o cenário aprovado (PASS, exitCode 0) somente após sucesso de todas as etapas', async () => {
+    const mockSpawn = () => createMockChildProcess({ exitCode: 0, delayMs: 5 });
+    const mockFetch = createMockFetch('654321');
+
+    const capturedLogs: string[] = [];
+    const originalLog = console.log;
+    console.log = (msg: string) => capturedLogs.push(String(msg));
+
+    try {
+      const result = await runScenario({
+        target: '12',
+        projectRoot,
+        env: dummy12Env,
+        spawnFn: mockSpawn as any,
+        fetchFn: mockFetch as any,
+      });
+
+      assert.strictEqual(result.exitCode, 0);
+      assert.strictEqual(result.scenario.id, '12');
+      assert.ok(result.durationMs >= 5);
+      assert.ok(result.stageAReportPath?.endsWith('report-stage-a.html'));
+      assert.ok(result.stageBReportPath?.endsWith('report-stage-b.html'));
+
+      const logOutput = capturedLogs.join('\n');
+      assert.ok(logOutput.includes('Resultado: PASS'));
+      assert.ok(logOutput.includes('Exit code: 0'));
+      assert.ok(logOutput.includes('Relatório Etapa A:'));
+      assert.ok(logOutput.includes('Relatório Etapa B:'));
+    } finally {
+      console.log = originalLog;
+    }
+  });
+
+  it('deve encaminhar o OTP exclusivamente no ambiente da etapa B, sem contaminar etapa A ou process.env', async () => {
+    const capturedEnvs: Record<string, any>[] = [];
+    const mockSpawn = (_cmd: string, _args: readonly string[], options: any) => {
+      capturedEnvs.push(options.env);
+      return createMockChildProcess({ exitCode: 0, delayMs: 5 });
+    };
+
+    const mockFetch = createMockFetch('987654');
+
+    const originalLog = console.log;
+    console.log = () => {};
+    try {
+      await runScenario({
+        target: '12',
+        projectRoot,
+        env: dummy12Env,
+        spawnFn: mockSpawn as any,
+        fetchFn: mockFetch as any,
+      });
+
+      assert.strictEqual(capturedEnvs.length, 2, 'Devem ocorrer 2 execuções de child process');
+
+      const stageAEnv = capturedEnvs[0];
+      const stageBEnv = capturedEnvs[1];
+
+      // Etapa A: recebe credenciais necessárias, mas NÃO o OTP
+      assert.strictEqual(stageAEnv.MAESTRO_TEST_CPF, '01234567890');
+      assert.strictEqual(stageAEnv.MAESTRO_TEST_PASSWORD, '012345');
+      assert.strictEqual(stageAEnv.MAESTRO_OTP_CODE, undefined, 'Etapa A não deve ter MAESTRO_OTP_CODE');
+
+      // Etapa B: recebe exclusivamente o OTP, sem credenciais desnecessárias
+      assert.strictEqual(stageBEnv.MAESTRO_OTP_CODE, '987654');
+      assert.strictEqual(stageBEnv.MAESTRO_TEST_CPF, undefined, 'Etapa B não deve receber MAESTRO_TEST_CPF');
+      assert.strictEqual(stageBEnv.MAESTRO_TEST_PASSWORD, undefined, 'Etapa B não deve receber MAESTRO_TEST_PASSWORD');
+
+      // process.env global NÃO foi modificado
+      assert.strictEqual(process.env.MAESTRO_OTP_CODE, undefined, 'process.env global não deve conter MAESTRO_OTP_CODE');
+    } finally {
+      console.log = originalLog;
+    }
+  });
+
+  it('não deve incluir credenciais ou OTP nos argumentos CLI de nenhuma das etapas', async () => {
+    const capturedArgs: string[][] = [];
+    const mockSpawn = (_cmd: string, args: readonly string[]) => {
+      capturedArgs.push([...args]);
+      return createMockChildProcess({ exitCode: 0, delayMs: 5 });
+    };
+
+    const mockFetch = createMockFetch('987654');
+
+    const originalLog = console.log;
+    console.log = () => {};
+    try {
+      await runScenario({
+        target: '12',
+        projectRoot,
+        env: dummy12Env,
+        spawnFn: mockSpawn as any,
+        fetchFn: mockFetch as any,
+      });
+
+      assert.strictEqual(capturedArgs.length, 2);
+
+      const allArgsString = capturedArgs.map((a) => a.join(' ')).join(' | ');
+
+      // Nenhuma ocorrência de valores sensíveis nos argumentos CLI
+      assert.ok(!allArgsString.includes('01234567890'), 'CPF não deve constar nos argumentos');
+      assert.ok(!allArgsString.includes('012345'), 'Senha não deve constar nos argumentos');
+      assert.ok(!allArgsString.includes('987654'), 'OTP não deve constar nos argumentos');
+      assert.ok(!allArgsString.includes('MAESTRO_TEST_'), 'Argumentos não devem ter -e MAESTRO_TEST_');
+      assert.ok(!allArgsString.includes('MAESTRO_OTP_CODE'), 'Argumentos não devem ter -e MAESTRO_OTP_CODE');
+
+      // Etapa B deve preservar CLEAR_STATE=false
+      const stageBArgs = capturedArgs[1].join(' ');
+      assert.ok(stageBArgs.includes('CLEAR_STATE=false'), 'Etapa B deve executar com CLEAR_STATE=false');
+    } finally {
+      console.log = originalLog;
+    }
+  });
+
+  it('deve utilizar sessão lógica única com relatórios e artefatos separados para etapas A e B', async () => {
+    const capturedArgs: string[][] = [];
+    const mockSpawn = (_cmd: string, args: readonly string[]) => {
+      capturedArgs.push([...args]);
+      return createMockChildProcess({ exitCode: 0, delayMs: 5 });
+    };
+
+    const mockFetch = createMockFetch('654321');
+    const sessionId = 'test_session_sc12_isolation';
+
+    const originalLog = console.log;
+    console.log = () => {};
+    try {
+      const result = await runScenario({
+        target: '12',
+        projectRoot,
+        sessionId,
+        env: dummy12Env,
+        spawnFn: mockSpawn as any,
+        fetchFn: mockFetch as any,
+      });
+
+      assert.strictEqual(result.sessionId, sessionId);
+      assert.ok(result.sessionDir.includes(sessionId));
+
+      // Caminhos dos relatórios separados
+      assert.strictEqual(result.stageAReportPath, path.resolve(result.sessionDir, 'report-stage-a.html'));
+      assert.strictEqual(result.stageBReportPath, path.resolve(result.sessionDir, 'report-stage-b.html'));
+      assert.notStrictEqual(result.stageAReportPath, result.stageBReportPath);
+
+      // Verificação nos argumentos do Maestro
+      const stageAArgsStr = capturedArgs[0].join(' ');
+      const stageBArgsStr = capturedArgs[1].join(' ');
+
+      assert.ok(stageAArgsStr.includes('report-stage-a.html'));
+      assert.ok(stageBArgsStr.includes('report-stage-b.html'));
+      assert.ok(stageAArgsStr.includes(sessionId));
+      assert.ok(stageBArgsStr.includes(sessionId));
+    } finally {
+      console.log = originalLog;
+    }
+  });
+});

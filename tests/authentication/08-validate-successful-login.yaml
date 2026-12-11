@@ -8,7 +8,7 @@ tags:
 # Inicialização dos seletores mapeados em JavaScript
 - runFlow: ../../subflows/load-pages.yaml
 
-# Execução do subflow de navegação até a tela de senha utilizando TEST_CPF
+# Execução do subflow de navegação até a tela de senha utilizando MAESTRO_TEST_CPF
 - runFlow: ../../subflows/navigate-to-password.yaml
 
 # ==============================================================================
@@ -27,7 +27,7 @@ tags:
     id: ${output.authentication.passwordInput}
     text: '.+'
 
-- inputText: ${TEST_PASSWORD}
+- inputText: ${MAESTRO_TEST_PASSWORD}
 
 # ==============================================================================
 # Passo 3: Confirmação de que o botão Continuar está habilitado para submissão

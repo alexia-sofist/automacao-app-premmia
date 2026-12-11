@@ -20,7 +20,7 @@ appId: com.brapp.work
       - runFlow:
           file: navigate-to-password.yaml
 
-      # Se estiver na tela de senha, preenche e submete TEST_PASSWORD
+      # Se estiver na tela de senha, preenche e submete MAESTRO_TEST_PASSWORD
       - runFlow:
           when:
             visible:
@@ -29,7 +29,7 @@ appId: com.brapp.work
             - tapOn:
                 id: ${output.authentication.passwordInput}
             - eraseText
-            - inputText: ${TEST_PASSWORD}
+            - inputText: ${MAESTRO_TEST_PASSWORD}
             - tapOn: ${output.authentication.continueButton}
             - extendedWaitUntil:
                 visible: ${output.authentication.twoFactorTitle}
