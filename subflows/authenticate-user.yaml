@@ -1,0 +1,96 @@
+appId: com.brapp.work
+---
+# Subflow: Jornada reutilizável de autenticação completa do usuário Premmia
+# Centraliza a verificação de pré-requisitos, navegação, obtenção de OTP via API,
+# preenchimento com perda de foco (blur), submissão única e validação da Home autenticada.
+
+# Passo 1: Inicialização obrigatória dos Page Objects caso ainda não carregados
+- runFlow:
+    when:
+      true: ${typeof output === 'undefined' || typeof output.authentication === 'undefined' || typeof output.home === 'undefined'}
+    file: load-pages.yaml
+
+# Passo 2: Validação mandatória de pré-requisito: presença de seletor comprovado da Home autenticada
+# A ausência de seletor comprovado (null/undefined) impede imediatamente a execução
+# ANTES de qualquer chamada à API de OTP ou interação mobile com o aplicativo.
+- assertTrue: ${typeof output.home !== 'undefined' && output.home.authenticatedIndicator !== null && output.home.authenticatedIndicator !== undefined}
+
+# Passo 3: Navegação e isolamento de estado até a tela de confirmação SMS
+# O subflow navigate-to-sms-confirmation.yaml gerencia ClearState, modais residuais e transições
+- runFlow:
+    file: navigate-to-sms-confirmation.yaml
+
+# Passo 4: Limpeza preventiva de código residual no campo (ex.: execução pós-cenário 11)
+- runFlow:
+    when:
+      visible:
+        id: ${output.authentication.otpCodeInput}
+        text: '.+'
+    commands:
+      - tapOn:
+          id: ${output.authentication.otpCodeInput}
+      - eraseText
+      - tapOn:
+          id: ${output.authentication.otpSubmitInfoText}
+
+# Passo 5: Consulta à API de homologação para obtenção do token OTP
+- runScript:
+    file: ../utils/otp-client.js
+    env:
+      OTP_API_BASE_URL: ${OTP_API_BASE_URL}
+      TEST_CPF: ${TEST_CPF}
+
+# Passo 6: Preenchimento do código no campo de entrada
+- tapOn:
+    id: ${output.authentication.otpCodeInput}
+- eraseText
+- inputText: ${output.otpCode}
+
+# Confirmação de preenchimento de 6 dígitos no campo sem expor o código nas asserções
+- assertVisible:
+    id: ${output.authentication.otpCodeInput}
+    text: '.{6}'
+
+# Passo 7: Disparo de perda de foco (blur) tocando no elemento neutro mapeado
+- tapOn:
+    id: ${output.authentication.otpSubmitInfoText}
+
+# Passo 8: Validações pré-submissão: ausência de erro e botão Continuar habilitado
+- assertNotVisible: ${output.authentication.otpInvalidCodeError}
+
+- assertVisible:
+    id: ${output.authentication.otpContinueButton}
+    enabled: true
+
+# Passo 9: Submissão do código (acionamento único do botão Continuar)
+- tapOn:
+    id: ${output.authentication.otpContinueButton}
+
+# Passo 10: Espera condicional pelo encerramento da tela de confirmação SMS
+- extendedWaitUntil:
+    notVisible:
+      id: ${output.authentication.otpCodeInput}
+    timeout: 25000
+
+- assertNotVisible:
+    id: ${output.authentication.otpCodeInput}
+
+# Passo 11: Validação mandatória da chegada à Home autenticada por seletores comprovados por ID
+- extendedWaitUntil:
+    visible:
+      id: ${output.home.homeHeaderContainer}
+    timeout: 20000
+
+- extendedWaitUntil:
+    visible:
+      id: ${output.home.authenticatedIndicator}
+    timeout: 10000
+
+- assertVisible:
+    id: ${output.home.homeHeaderContainer}
+
+- assertVisible:
+    id: ${output.home.authenticatedIndicator}
+
+# Passo 12: Descarte imediato do código OTP da memória volátil compartilhada
+- evalScript: "${delete output.otpCode}"

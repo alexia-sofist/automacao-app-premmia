@@ -1,0 +1,432 @@
+/**
+ * runner/scenario-selector.mts
+ * Descoberta, validação e seleção de cenários de teste individuais e em suíte (all e --tag).
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import type { ScenarioInfo, ExecutionScope } from './types.mts';
+
+export class ScenarioSelectionError extends Error {
+  code: string;
+  constructor(message: string, code: string = 'INVALID_SCENARIO') {
+    super(message);
+    this.name = 'ScenarioSelectionError';
+    this.code = code;
+  }
+}
+
+/**
+ * Valida o identificador de cenário recebido pela CLI, normalizando IDs de 01 a 12 ou 'all'.
+ */
+export function validateScenarioTarget(targetInput?: string): string {
+  if (!targetInput || typeof targetInput !== 'string' || targetInput.trim() === '') {
+    throw new ScenarioSelectionError(
+      "[ERRO] Nenhum identificador de cenario informado. Informe um ID de 01 a 12 (ex: '02' ou '12') ou 'all'.",
+      'TARGET_MISSING'
+    );
+  }
+
+  const raw = targetInput.trim();
+  const lower = raw.toLowerCase();
+
+  // 1. Suporte a execução de todos os cenários ('all')
+  if (lower === 'all') {
+    return 'all';
+  }
+
+  // 2. Rejeição explícita quando argumentos de tag são passados inadvertidamente como alvo
+  if (
+    lower.startsWith('--tag') ||
+    lower.startsWith('-tag') ||
+    lower.startsWith('-t') ||
+    lower.includes(',')
+  ) {
+    throw new ScenarioSelectionError(
+      '[ERRO] Execucao por tags deve utilizar a opcao --tag <nome>.',
+      'TAGS_NOT_SUPPORTED'
+    );
+  }
+
+  // 3. Normalização de identificador numérico (ex: "2" -> "02", "12" -> "12", "012" -> "12")
+  if (/^\d+$/.test(raw)) {
+    const num = parseInt(raw, 10);
+    if (num < 1 || num > 12) {
+      throw new ScenarioSelectionError(
+        `[ERRO] Cenario '${raw}' fora da faixa permitida. Nesta etapa sao aceitos apenas cenarios de 01 a 12.`,
+        'OUT_OF_RANGE'
+      );
+    }
+    return String(num).padStart(2, '0');
+  }
+
+  // 4. Identificador prefixado numericamente por nome de arquivo (ex: "12-validate-complete-login")
+  const match = raw.match(/^0*(\d{1,2})([-_].*)?$/);
+  if (match) {
+    const num = parseInt(match[1], 10);
+    if (num < 1 || num > 12) {
+      throw new ScenarioSelectionError(
+        `[ERRO] Cenario '${raw}' fora da faixa permitida. Nesta etapa sao aceitos apenas cenarios de 01 a 12.`,
+        'OUT_OF_RANGE'
+      );
+    }
+    return String(num).padStart(2, '0');
+  }
+
+  throw new ScenarioSelectionError(
+    `[ERRO] Cenario '${raw}' fora da faixa permitida. Nesta etapa sao aceitos apenas cenarios de 01 a 12 ou 'all'.`,
+    'OUT_OF_RANGE'
+  );
+}
+
+/**
+ * Localiza recursivamente arquivos .yaml em um diretório.
+ */
+export function findYamlFiles(dir: string): string[] {
+  const results: string[] = [];
+  if (!fs.existsSync(dir)) {
+    return results;
+  }
+
+  const entries = fs.readdirSync(dir, { withFileTypes: true });
+  for (const entry of entries) {
+    const fullPath = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...findYamlFiles(fullPath));
+    } else if (entry.isFile() && (entry.name.endsWith('.yaml') || entry.name.endsWith('.yml'))) {
+      results.push(fullPath);
+    }
+  }
+  return results;
+}
+
+/**
+ * Extrai a lista de tags do frontmatter YAML sem bibliotecas externas.
+ */
+export function extractTagsFromYaml(content: string): string[] {
+  const match = content.match(/^tags:\s*\r?\n([\s\S]*?)(?=^\s*---)/m);
+  if (!match) {
+    return [];
+  }
+
+  const lines = match[1].split(/\r?\n/);
+  const tags: string[] = [];
+
+  for (const line of lines) {
+    const itemMatch = line.match(/^\s*-\s*([a-zA-Z0-9_\-]+)/);
+    if (itemMatch) {
+      const tag = itemMatch[1].trim().toLowerCase();
+      if (tag && !tags.includes(tag)) {
+        tags.push(tag);
+      }
+    }
+  }
+
+  return tags;
+}
+
+/**
+ * Descobre e retorna todos os 12 cenários funcionais existentes ordenados numericamente,
+ * excluindo subflows e arquivos auxiliares.
+ */
+export function getAllScenarios(projectRoot: string): ScenarioInfo[] {
+  const testsDir = path.resolve(projectRoot, 'tests');
+  if (!fs.existsSync(testsDir)) {
+    throw new ScenarioSelectionError(
+      `[ERRO] Diretorio de testes nao encontrado: ${testsDir}`,
+      'TESTS_DIR_NOT_FOUND'
+    );
+  }
+
+  const allYamlFiles = findYamlFiles(testsDir);
+  const scenarios: ScenarioInfo[] = [];
+  const seenIds = new Set<string>();
+
+  for (const filePath of allYamlFiles) {
+    const fileName = path.basename(filePath);
+    const parentDir = path.basename(path.dirname(filePath));
+
+    // Exclui subflows e arquivos auxiliares
+    if (
+      parentDir.toLowerCase() === 'subflows' ||
+      fileName.toLowerCase().includes('subflow') ||
+      fileName.toLowerCase().includes('helper')
+    ) {
+      continue;
+    }
+
+    // Identifica cenários que iniciam com 2 dígitos
+    const match = fileName.match(/^(\d{2})([-_].*)?\.ya?ml$/i);
+    if (!match) {
+      continue;
+    }
+
+    const id = match[1];
+    if (seenIds.has(id)) {
+      continue;
+    }
+
+    seenIds.add(id);
+    const name = fileName.replace(/\.ya?ml$/i, '');
+    scenarios.push({
+      id,
+      name,
+      fileName,
+      filePath,
+    });
+  }
+
+  // Ordenação previsível por identificador numérico crescente
+  scenarios.sort((a, b) => parseInt(a.id, 10) - parseInt(b.id, 10));
+
+  return scenarios;
+}
+
+/**
+ * Mapeia todas as tags reais presentes nos cenários funcionais.
+ */
+export function getKnownTags(projectRoot: string): {
+  knownTags: Set<string>;
+  tagsByScenario: Map<string, string[]>;
+} {
+  const scenarios = getAllScenarios(projectRoot);
+  const knownTags = new Set<string>();
+  const tagsByScenario = new Map<string, string[]>();
+
+  for (const scenario of scenarios) {
+    try {
+      const content = fs.readFileSync(scenario.filePath, 'utf-8');
+      const tags = extractTagsFromYaml(content);
+      tagsByScenario.set(scenario.id, tags);
+      for (const t of tags) {
+        knownTags.add(t);
+      }
+    } catch {
+      tagsByScenario.set(scenario.id, []);
+    }
+  }
+
+  return { knownTags, tagsByScenario };
+}
+
+/**
+ * Seleciona o arquivo do cenário individual em tests/ com base no ID normalizado.
+ */
+export function findScenarioFile(targetId: string, projectRoot: string): ScenarioInfo {
+  const testsDir = path.resolve(projectRoot, 'tests');
+  if (!fs.existsSync(testsDir)) {
+    throw new ScenarioSelectionError(
+      `[ERRO] Diretorio de testes nao encontrado: ${testsDir}`,
+      'TESTS_DIR_NOT_FOUND'
+    );
+  }
+
+  const allScenarios = getAllScenarios(projectRoot);
+  const matched = allScenarios.find((s) => s.id === targetId);
+
+  if (!matched) {
+    const available = allScenarios.map((s) => s.id).join(', ');
+    throw new ScenarioSelectionError(
+      `[ERRO] Cenario '${targetId}' nao encontrado em tests/. Cenarios disponiveis: ${available}.`,
+      'SCENARIO_NOT_FOUND'
+    );
+  }
+
+  return matched;
+}
+
+/**
+ * Seleciona cenários por tag existente, validando contra as tags reais dos YAMLs.
+ */
+export function selectScenariosByTag(tagInput: string, projectRoot: string): ScenarioInfo[] {
+  if (!tagInput || typeof tagInput !== 'string' || tagInput.trim() === '') {
+    throw new ScenarioSelectionError(
+      '[ERRO] Nenhuma tag informada para a opcao --tag.',
+      'EMPTY_TAG'
+    );
+  }
+
+  const raw = tagInput.trim();
+  if (raw.includes(',')) {
+    throw new ScenarioSelectionError(
+      '[ERRO] Multiplas tags nao sao suportadas nesta etapa. Informe apenas uma tag.',
+      'MULTIPLE_TAGS_NOT_SUPPORTED'
+    );
+  }
+
+  const normalizedTag = raw.toLowerCase();
+  const { knownTags, tagsByScenario } = getKnownTags(projectRoot);
+
+  if (!knownTags.has(normalizedTag)) {
+    const available = Array.from(knownTags).sort().join(', ');
+    throw new ScenarioSelectionError(
+      `[ERRO] Tag '${raw}' nao existe nos cenarios de teste. Tags disponiveis: ${available}.`,
+      'TAG_NOT_FOUND'
+    );
+  }
+
+  const allScenarios = getAllScenarios(projectRoot);
+  const matching = allScenarios.filter((sc) => {
+    const tags = tagsByScenario.get(sc.id) ?? [];
+    return tags.includes(normalizedTag);
+  });
+
+  if (matching.length === 0) {
+    throw new ScenarioSelectionError(
+      `[ERRO] Selecao vazia: nenhum cenario encontrado para a tag '${raw}'.`,
+      'EMPTY_SELECTION'
+    );
+  }
+
+  // Ordenação garantida e ausência de duplicações
+  matching.sort((a, b) => parseInt(a.id, 10) - parseInt(b.id, 10));
+  return matching;
+}
+
+/**
+ * Resolve e valida a seleção de cenários com base nas opções informadas.
+ */
+export function resolveScenarioSelection(options: {
+  target?: string;
+  tag?: string;
+  projectRoot?: string;
+}): {
+  scope: ExecutionScope;
+  tag?: string;
+  scenarios: ScenarioInfo[];
+} {
+  const projectRoot = options.projectRoot || path.resolve(process.cwd());
+
+  // Rejeição de combinações incompatíveis
+  if (options.target && options.tag) {
+    throw new ScenarioSelectionError(
+      "[ERRO] Combinacao incompativel: informe apenas o alvo (ID ou 'all') OU a opcao --tag.",
+      'INCOMPATIBLE_OPTIONS'
+    );
+  }
+
+  // 1. Seleção por tag
+  if (options.tag) {
+    const scenarios = selectScenariosByTag(options.tag, projectRoot);
+    return {
+      scope: 'tag',
+      tag: options.tag.trim().toLowerCase(),
+      scenarios,
+    };
+  }
+
+  // 2. Seleção por alvo positional (all ou ID individual)
+  if (options.target) {
+    const raw = options.target.trim();
+    if (raw.toLowerCase() === 'all') {
+      const scenarios = getAllScenarios(projectRoot);
+      if (scenarios.length === 0) {
+        throw new ScenarioSelectionError(
+          '[ERRO] Selecao vazia: nenhum cenario encontrado em tests/.',
+          'EMPTY_SELECTION'
+        );
+      }
+      return {
+        scope: 'all',
+        scenarios,
+      };
+    }
+
+    const id = validateScenarioTarget(raw);
+    const scenario = findScenarioFile(id, projectRoot);
+    return {
+      scope: 'single',
+      scenarios: [scenario],
+    };
+  }
+
+  // 3. Alvo ausente
+  throw new ScenarioSelectionError(
+    "[ERRO] Nenhum alvo informado. Informe um ID de 01 a 12, 'all' ou a opcao --tag <nome>.",
+    'TARGET_MISSING'
+  );
+}
+
+/**
+ * Interpreta argumentos da linha de comando para o runner.
+ */
+export function parseCliArgs(args: string[]): {
+  target?: string;
+  tag?: string;
+  clearState: boolean;
+} {
+  let clearState = false;
+  let tag: string | undefined;
+  const positionalArgs: string[] = [];
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i].trim();
+
+    if (arg === '--clear-state' || arg === '-ClearState') {
+      clearState = true;
+      continue;
+    }
+
+    // Opções de tag no formato --tag <valor>, -tag <valor>, -t <valor>
+    if (arg === '--tag' || arg === '-tag' || arg === '-Tag' || arg === '-t') {
+      if (tag !== undefined) {
+        throw new ScenarioSelectionError(
+          '[ERRO] Multiplas tags nao sao suportadas nesta etapa. Informe apenas uma tag.',
+          'MULTIPLE_TAGS_NOT_SUPPORTED'
+        );
+      }
+      const nextArg = args[i + 1];
+      if (!nextArg || nextArg.startsWith('-')) {
+        throw new ScenarioSelectionError(
+          '[ERRO] Nenhuma tag informada para a opcao --tag.',
+          'EMPTY_TAG'
+        );
+      }
+      tag = nextArg.trim();
+      i++; // consome o valor
+      continue;
+    }
+
+    // Opções de tag no formato --tag=<valor>, -tag=<valor>, -t=<valor>
+    const inlineTagMatch = arg.match(/^(?:--tag|-tag|-Tag|-t)=(.*)$/);
+    if (inlineTagMatch) {
+      if (tag !== undefined) {
+        throw new ScenarioSelectionError(
+          '[ERRO] Multiplas tags nao sao suportadas nesta etapa. Informe apenas uma tag.',
+          'MULTIPLE_TAGS_NOT_SUPPORTED'
+        );
+      }
+      const val = inlineTagMatch[1].trim();
+      if (!val) {
+        throw new ScenarioSelectionError(
+          '[ERRO] Nenhuma tag informada para a opcao --tag.',
+          'EMPTY_TAG'
+        );
+      }
+      tag = val;
+      continue;
+    }
+
+    // Flags não reconhecidas
+    if (arg.startsWith('-')) {
+      throw new ScenarioSelectionError(
+        `[ERRO] Opcao desconhecida: '${arg}'.`,
+        'UNKNOWN_OPTION'
+      );
+    }
+
+    // Argumento posicional
+    positionalArgs.push(arg);
+  }
+
+  if (positionalArgs.length > 1) {
+    throw new ScenarioSelectionError(
+      '[ERRO] Argumentos posicionais excessivos. Informe apenas um alvo ou utilize --tag.',
+      'TOO_MANY_TARGETS'
+    );
+  }
+
+  const target = positionalArgs[0];
+
+  return { target, tag, clearState };
+}

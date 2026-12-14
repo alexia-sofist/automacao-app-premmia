@@ -1,11 +1,12 @@
 # Maestro test artifacts and results
-artifacts/results/
-artifacts/hierarchy/
+artifacts/*
+!artifacts/validate_analyzer.ps1
 .maestro/
 *.log
 logs/
 screenshots/
 screen-hierarchy/
+exploration/
 
 # System & IDE files
 .DS_Store

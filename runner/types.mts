@@ -1,0 +1,150 @@
+/**
+ * runner/types.mts
+ * Definições de tipos e interfaces do runner de testes Maestro.
+ */
+
+import type { SpawnOptions, ChildProcess } from 'node:child_process';
+
+export interface ScenarioInfo {
+  id: string;
+  name: string;
+  fileName: string;
+  filePath: string;
+}
+
+export interface PreflightResult {
+  needsCpf: boolean;
+  needsPassword: boolean;
+  needsInvalidSmsCode: boolean;
+  needsOtpApi?: boolean;
+  extraArgs: string[];
+  childEnv: Record<string, string>;
+}
+
+export interface MaestroCommand {
+  executable: string;
+  args: string[];
+  options: SpawnOptions;
+}
+
+export type SpawnFunction = (
+  command: string,
+  args: ReadonlyArray<string>,
+  options: SpawnOptions
+) => ChildProcess;
+
+export interface RunScenarioOptions {
+  target?: string;
+  scenario?: ScenarioInfo;
+  clearState?: boolean;
+  projectRoot?: string;
+  sessionId?: string;
+  sessionDir?: string;
+  reportPath?: string;
+  skipWriteReports?: boolean;
+  spawnFn?: SpawnFunction;
+  env?: NodeJS.ProcessEnv;
+  platform?: string;
+  fetchFn?: typeof fetch;
+}
+
+export type StepStatus = 'PASSED' | 'FAILED' | 'NOT_RUN';
+
+export type ControlledFailureCategory =
+  | 'MAESTRO_EXECUTION_FAILURE'
+  | 'OTP_FETCH_FAILURE'
+  | 'OTP_VALIDATION_FAILURE'
+  | 'TECHNICAL_ERROR';
+
+export interface ScenarioStepResult {
+  name: 'stage_a' | 'otp_fetch' | 'stage_b' | string;
+  description: string;
+  status: StepStatus;
+  exitCode?: number | null;
+  failureCategory?: ControlledFailureCategory;
+}
+
+export type ScenarioExecutionStatus = 'PASS' | 'FAIL' | 'ERROR';
+
+export interface RunScenarioResult {
+  scenario: ScenarioInfo;
+  sessionId: string;
+  reportPath: string;
+  stageAReportPath?: string;
+  stageBReportPath?: string;
+  sessionDir: string;
+  durationMs: number;
+  exitCode: number;
+  status?: ScenarioExecutionStatus;
+  steps?: ScenarioStepResult[];
+  failureCategory?: ControlledFailureCategory;
+}
+
+export type ExecutionScope = 'single' | 'all' | 'tag';
+
+export interface UnexecutedScenario {
+  id: string;
+  name: string;
+  reason: string;
+}
+
+export interface RunSuiteOptions {
+  target?: string;
+  tag?: string;
+  clearState?: boolean;
+  projectRoot?: string;
+  sessionId?: string;
+  spawnFn?: SpawnFunction;
+  env?: NodeJS.ProcessEnv;
+  platform?: string;
+  fetchFn?: typeof fetch;
+}
+
+export interface RunSuiteResult {
+  sessionId: string;
+  sessionDir: string;
+  scope: ExecutionScope;
+  tag?: string;
+  selectedScenarios: ScenarioInfo[];
+  results: RunScenarioResult[];
+  unexecutedScenarios: UnexecutedScenario[];
+  durationMs: number;
+  exitCode: number;
+  status: ScenarioExecutionStatus;
+  executionSummaryPath: string;
+  junitPath: string;
+  suiteSummaryPath?: string;
+}
+
+export interface SuiteSummaryJson {
+  contractVersion: string;
+  sessionId: string;
+  scope: ExecutionScope;
+  tag?: string;
+  selectedScenarios: Array<{ id: string; name: string }>;
+  totals: {
+    total: number;
+    passed: number;
+    failed: number;
+    errors: number;
+    skipped: number;
+    durationMs: number;
+  };
+  scenarios: Array<{
+    id: string;
+    name: string;
+    status: ScenarioExecutionStatus;
+    durationMs: number | null;
+    exitCode: number | null;
+    failureCategory?: ControlledFailureCategory;
+  }>;
+  unexecutedScenarios: UnexecutedScenario[];
+  overallStatus: ScenarioExecutionStatus;
+  exitCode: number;
+  durationMs: number;
+  artifacts: {
+    executionSummaryJson: string;
+    junitXml: string;
+    scenarioReports: Record<string, string[]>;
+  };
+}

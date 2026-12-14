@@ -1,0 +1,38 @@
+appId: com.brapp.work
+tags:
+  - authentication
+  - otp
+  - positive
+---
+# Inicialização dos seletores mapeados em JavaScript
+- runFlow: ../../subflows/load-pages.yaml
+
+# Execução do subflow reutilizável de navegação até a tela de confirmação SMS
+- runFlow: ../../subflows/navigate-to-sms-confirmation.yaml
+
+# ==============================================================================
+# Passo 1: Validação do campo de código vazio e habilitado
+# ==============================================================================
+- assertVisible:
+    id: ${output.authentication.otpCodeInput}
+    enabled: true
+
+- assertNotVisible:
+    id: ${output.authentication.otpCodeInput}
+    text: '.+'
+
+# ==============================================================================
+# Passo 2: Validação da informação de envio e do contador de expiração
+# ==============================================================================
+- assertVisible:
+    id: ${output.authentication.otpSubmitInfoText}
+
+- assertVisible:
+    id: ${output.authentication.otpExpirationTimer}
+
+# ==============================================================================
+# Passo 3: Validação do botão Continuar desabilitado no estado inicial
+# ==============================================================================
+- assertVisible:
+    id: ${output.authentication.otpContinueButton}
+    enabled: false

@@ -24,5 +24,19 @@ output.authentication = {
   twoFactorTitle: '.*Por onde voc.* quer receber o c.*digo pra confirmar a conta.*',
   twoFactorOptionSms: 'SMS',
   twoFactorOptionEmail: 'E-mail',
-  twoFactorCancelButton: 'Cancelar'
+  twoFactorCancelButton: 'Cancelar',
+
+  // Modal de Confirmação de Cancelamento do 2FA (identificados visualmente no dispositivo, pendentes de validação prática)
+  twoFactorCancelModalTitle: '.*Deseja cancelar.*',
+  twoFactorCancelModalConfirmButton: 'Confirmar',
+  twoFactorCancelModalBackButton: 'Voltar',
+
+  // Tela de Confirmação de Código SMS (comprovados via hierarquia)
+  otpCodeInput: 'code-confirmation-email-text-input',
+  otpContinueButton: 'otp-code-continue-button',
+  otpSubmitInfoText: 'otp-code-text-submit-info-text',
+  otpExpirationTimer: 'otp-code-text-expiration-timer-text',
+  otpCancelButton: 'input-template-cancel-button',
+  otpBackButton: 'header-back-icon-button',
+  otpInvalidCodeError: '.*C.*digo inv.*lido.*'
 };

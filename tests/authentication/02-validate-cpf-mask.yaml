@@ -1,6 +1,8 @@
 appId: com.brapp.work
 tags:
   - authentication
+  - cpf
+  - positive
 ---
 # Inicialização dos seletores mapeados em JavaScript
 - runFlow: ../../subflows/load-pages.yaml

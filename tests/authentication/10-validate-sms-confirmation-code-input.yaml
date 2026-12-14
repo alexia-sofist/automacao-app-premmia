@@ -1,0 +1,62 @@
+appId: com.brapp.work
+tags:
+  - authentication
+  - otp
+  - negative
+---
+# Inicialização dos seletores mapeados em JavaScript
+- runFlow: ../../subflows/load-pages.yaml
+
+# Execução do subflow reutilizável de navegação até a tela de confirmação SMS
+- runFlow: ../../subflows/navigate-to-sms-confirmation.yaml
+
+# ==============================================================================
+# Passo 1: Foco, limpeza preventiva e preenchimento de três dígitos fictícios
+# ==============================================================================
+- tapOn:
+    id: ${output.authentication.otpCodeInput}
+- eraseText
+- inputText: '123'
+
+# Confirmação de que o preenchimento de 3 dígitos ocorreu
+- assertVisible:
+    id: ${output.authentication.otpCodeInput}
+    text: '.*123.*'
+
+# Provocar a perda de foco tocando no elemento neutro mapeado no Page Object
+- tapOn:
+    id: ${output.authentication.otpSubmitInfoText}
+
+# ==============================================================================
+# Passo 2: Validação da mensagem de código inválido e botão Continuar desabilitado
+# ==============================================================================
+- assertVisible: ${output.authentication.otpInvalidCodeError}
+
+- assertVisible:
+    id: ${output.authentication.otpContinueButton}
+    enabled: false
+
+# ==============================================================================
+# Passo 3: Retornar o foco ao campo e completar os seis dígitos
+# ==============================================================================
+- tapOn:
+    id: ${output.authentication.otpCodeInput}
+- inputText: '456'
+
+# Confirmação de que o preenchimento completo (6 dígitos) ocorreu
+- assertVisible:
+    id: ${output.authentication.otpCodeInput}
+    text: '.*123456.*'
+
+# Provocar novamente a perda de foco tocando no elemento neutro mapeado no Page Object
+- tapOn:
+    id: ${output.authentication.otpSubmitInfoText}
+
+# ==============================================================================
+# Passo 4: Validação de ausência da mensagem de erro e habilitação do botão Continuar
+# ==============================================================================
+- assertNotVisible: ${output.authentication.otpInvalidCodeError}
+
+- assertVisible:
+    id: ${output.authentication.otpContinueButton}
+    enabled: true

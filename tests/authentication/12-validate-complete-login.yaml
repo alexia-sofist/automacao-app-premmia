@@ -1,0 +1,54 @@
+appId: com.brapp.work
+tags:
+  - authentication
+  - otp
+  - positive
+  - e2e
+---
+# ==============================================================================
+# Cenário 12 — Etapa A: Autenticação completa via SMS até a tela de confirmação
+# Navegação inicial até a solicitação de OTP, mantendo o app aberto na tela SMS.
+# ==============================================================================
+
+# Passo 1: Inicialização dos seletores mapeados em JavaScript nos Page Objects
+- runFlow: ../../subflows/load-pages.yaml
+
+# Passo 2: Validação mandatória de pré-requisito: presença de seletor comprovado da Home autenticada
+# A ausência de seletor comprovado (null/undefined) impede imediatamente a execução
+# ANTES de qualquer interação mobile ou consumo da API de OTP.
+- assertTrue: ${typeof output.home !== 'undefined' && output.home.authenticatedIndicator !== null && output.home.authenticatedIndicator !== undefined}
+
+# Passo 3: Garantir que a solicitação do código corresponda à jornada atual de autenticação
+# Caso a tela de confirmação SMS já esteja aberta (ex.: resíduo do cenário 11),
+# retorna à seleção de canal para forçar a emissão de um novo código válido nesta sessão.
+- runFlow:
+    when:
+      visible:
+        id: ${output.authentication.otpCodeInput}
+    commands:
+      - back
+      - runFlow:
+          when:
+            visible: ${output.authentication.twoFactorCancelModalTitle}
+          commands:
+            - tapOn: ${output.authentication.twoFactorCancelModalConfirmButton}
+            - extendedWaitUntil:
+                visible: ${output.onboarding.welcomeButton}
+                timeout: 10000
+
+# Passo 4: Execução do subflow reutilizável de navegação até a tela de confirmação SMS
+# Gerencia ClearState, modais residuais, preenchimento de credenciais e seleção do canal SMS
+- runFlow:
+    file: ../../subflows/navigate-to-sms-confirmation.yaml
+
+# Passo 5: Confirmação estrita da apresentação do campo de código OTP
+- extendedWaitUntil:
+    visible:
+      id: ${output.authentication.otpCodeInput}
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.authentication.otpCodeInput}
+    enabled: true
+
+# Conclusão da Etapa A: o aplicativo permanece na tela de confirmação SMS para consulta intermediária
