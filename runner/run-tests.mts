@@ -1,47 +1,35 @@
 /**
  * runner/run-tests.mts
  * Ponto de entrada do runner Node.js/TypeScript para execução de cenários Maestro.
- * Execução: node --env-file=.env runner/run-tests.mts 02
+ * Suporta execução individual (ex: 02, 12), suíte integral (all) e por tag (--tag smoke).
  */
 
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
-import { runScenario } from './runner.mts';
+import { parseCliArgs } from './scenario-selector.mts';
+import { runSuite, getSafeDiagnosticCode } from './runner.mts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const projectRoot = path.resolve(__dirname, '..');
 
 async function main() {
-  const args = process.argv.slice(2);
-
-  const hasTagArg = args.some(
-    (a) =>
-      a.startsWith('--tag') ||
-      a.startsWith('-tag') ||
-      a.startsWith('-Tag') ||
-      a === '-t' ||
-      a.startsWith('-t=')
-  );
-  if (hasTagArg) {
-    console.error('[ERRO] Execucao por tags nao e permitida nesta etapa.');
-    process.exitCode = 1;
-    return;
-  }
-
-  const clearState = args.includes('--clear-state') || args.includes('-ClearState');
-  const targetArg = args.find((a) => !a.startsWith('-'));
+  const rawArgs = process.argv.slice(2);
 
   try {
-    const result = await runScenario({
-      target: targetArg,
+    const { target, tag, clearState } = parseCliArgs(rawArgs);
+
+    const result = await runSuite({
+      target,
+      tag,
       clearState,
       projectRoot,
     });
-    process.exitCode = typeof result?.exitCode === 'number' ? result.exitCode : 1;
+
+    process.exitCode = result.exitCode;
   } catch (err) {
-    const errMsg = err instanceof Error ? err.message : String(err);
-    console.error(errMsg);
+    const safeCode = getSafeDiagnosticCode(err);
+    console.error(`[ERRO] Falha na execucao (${safeCode}).`);
     process.exitCode = 1;
   }
 }

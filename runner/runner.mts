@@ -5,17 +5,20 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { validateScenarioTarget, findScenarioFile } from './scenario-selector.mts';
-import { runPreflight } from './preflight.mts';
-import { buildMaestroCommand, executeMaestro } from './maestro-process.mts';
+import { validateScenarioTarget, findScenarioFile, resolveScenarioSelection, ScenarioSelectionError } from './scenario-selector.mts';
+import { runPreflight, PreflightError } from './preflight.mts';
+import { buildMaestroCommand, executeMaestro, MaestroExecutionError } from './maestro-process.mts';
 import { getAuthenticationOtpCode, OtpClientError } from './otp-client.mjs';
-import { writeReports } from './reporter.mts';
+import { writeReports, writeSuiteSummary } from './reporter.mts';
 import type {
   RunScenarioOptions,
   RunScenarioResult,
   ScenarioInfo,
   ScenarioExecutionStatus,
   ControlledFailureCategory,
+  RunSuiteOptions,
+  RunSuiteResult,
+  UnexecutedScenario,
 } from './types.mts';
 
 /**
@@ -50,7 +53,14 @@ export function formatDuration(ms: number): string {
 /**
  * Grava relatórios estruturados de forma segura, sem mascarar ou alterar o fluxo funcional em caso de erro.
  */
-function safeWriteReports(result: RunScenarioResult, sessionDir: string): void {
+function safeWriteReports(
+  result: RunScenarioResult,
+  sessionDir: string,
+  skipWriteReports?: boolean
+): void {
+  if (skipWriteReports) {
+    return;
+  }
   try {
     writeReports([result], sessionDir);
   } catch {
@@ -67,15 +77,16 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
   const platform = options.platform || process.platform;
 
   // 1. Validação e seleção do cenário (erros prévios à sessão lançam exceção sem criar diretório de resultados)
-  const targetId = validateScenarioTarget(options.target);
-  const scenario = findScenarioFile(targetId, projectRoot);
+  const scenario =
+    options.scenario ||
+    findScenarioFile(validateScenarioTarget(options.target), projectRoot);
 
   // 2. Preflight e resolução de variáveis não sensíveis
   const preflight = runPreflight(scenario.filePath, env, options.clearState || false);
 
   // 3. Preparação do diretório da sessão e evidências (sessão lógica única)
   const sessionId = options.sessionId || generateSessionId();
-  const sessionDir = path.resolve(projectRoot, 'artifacts', 'results', sessionId);
+  const sessionDir = options.sessionDir || path.resolve(projectRoot, 'artifacts', 'results', sessionId);
   fs.mkdirSync(sessionDir, { recursive: true });
 
   // 4. Execução especializada para o Cenário 12 (Autenticação completa com OTP em duas etapas)
@@ -152,7 +163,10 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
           },
         ],
       };
-      safeWriteReports(errorResult, sessionDir);
+      safeWriteReports(errorResult, sessionDir, options.skipWriteReports);
+      if (err && typeof err === 'object') {
+        (err as any).scenarioResult = errorResult;
+      }
       throw err;
     }
 
@@ -203,7 +217,7 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
           },
         ],
       };
-      safeWriteReports(result, sessionDir);
+      safeWriteReports(result, sessionDir, options.skipWriteReports);
       return result;
     }
 
@@ -220,16 +234,6 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
       });
     } catch (err) {
       const durationMs = Math.round(performance.now() - startTime);
-      const errMsg = err instanceof Error ? err.message : String(err);
-      console.log('');
-      console.log(`[FALHA] Cenário 12 — Consulta de OTP via API falhou: ${errMsg}`);
-      console.log('------------------------------------------------------------');
-      console.log('Resultado: FAIL');
-      console.log(`Duração: ${durationMs}ms`);
-      console.log('Exit code: 1');
-      console.log(`Relatório Etapa A: ${String(stageAReportPath)}`);
-      console.log('============================================================');
-      console.log('');
 
       let failureCat: ControlledFailureCategory = 'OTP_FETCH_FAILURE';
       if (err instanceof OtpClientError || typeof (err as any)?.category === 'string') {
@@ -244,6 +248,16 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
           failureCat = 'OTP_FETCH_FAILURE';
         }
       }
+
+      console.log('');
+      console.log(`[FALHA] Cenário 12 — Consulta de OTP via API falhou (categoria: ${failureCat}).`);
+      console.log('------------------------------------------------------------');
+      console.log('Resultado: FAIL');
+      console.log(`Duração: ${durationMs}ms`);
+      console.log('Exit code: 1');
+      console.log(`Relatório Etapa A: ${String(stageAReportPath)}`);
+      console.log('============================================================');
+      console.log('');
 
       const result: RunScenarioResult = {
         scenario,
@@ -277,7 +291,7 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
           },
         ],
       };
-      safeWriteReports(result, sessionDir);
+      safeWriteReports(result, sessionDir, options.skipWriteReports);
       return result;
     }
 
@@ -325,7 +339,7 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
           },
         ],
       };
-      safeWriteReports(result, sessionDir);
+      safeWriteReports(result, sessionDir, options.skipWriteReports);
       return result;
     }
 
@@ -383,7 +397,10 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
           },
         ],
       };
-      safeWriteReports(errorResult, sessionDir);
+      safeWriteReports(errorResult, sessionDir, options.skipWriteReports);
+      if (err && typeof err === 'object') {
+        (err as any).scenarioResult = errorResult;
+      }
       throw err;
     }
 
@@ -435,12 +452,14 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
         },
       ],
     };
-    safeWriteReports(result, sessionDir);
+    safeWriteReports(result, sessionDir, options.skipWriteReports);
     return result;
   }
 
   // 5. Execução padrão para cenários de etapa única (01 a 11)
-  const reportPath = path.resolve(sessionDir, 'report.html');
+  const reportPath =
+    options.reportPath ||
+    path.resolve(sessionDir, options.sessionDir ? `report-${scenario.id}.html` : 'report.html');
   const command = buildMaestroCommand({
     scenario,
     reportPath,
@@ -478,7 +497,10 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
       status: 'ERROR',
       failureCategory: 'TECHNICAL_ERROR',
     };
-    safeWriteReports(errorResult, sessionDir);
+    safeWriteReports(errorResult, sessionDir, options.skipWriteReports);
+    if (err && typeof err === 'object') {
+      (err as any).scenarioResult = errorResult;
+    }
     throw err;
   }
 
@@ -507,6 +529,326 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
     status: resultStatus,
     ...(isPassed ? {} : { failureCategory: 'MAESTRO_EXECUTION_FAILURE' as const }),
   };
-  safeWriteReports(result, sessionDir);
+  safeWriteReports(result, sessionDir, options.skipWriteReports);
   return result;
+}
+
+export const KNOWN_SAFE_DIAGNOSTIC_CODES = new Set<string>([
+  'MAESTRO_EXEC_ERROR',
+  'SPAWN_FAILED',
+  'PROCESS_ERROR',
+  'PREFLIGHT_ERROR',
+  'CREDENTIALS_BLOCKED_FOR_SECURITY',
+  'TESTS_DIR_NOT_FOUND',
+  'SCENARIO_NOT_FOUND',
+  'TAG_NOT_FOUND',
+  'EMPTY_TAG',
+  'MULTIPLE_TAGS_NOT_SUPPORTED',
+  'EMPTY_SELECTION',
+  'INCOMPATIBLE_OPTIONS',
+  'TARGET_MISSING',
+  'OUT_OF_RANGE',
+  'TAGS_NOT_SUPPORTED',
+  'UNKNOWN_OPTION',
+  'TOO_MANY_TARGETS',
+  'OTP_CLIENT_ERROR',
+  'OTP_FETCH_FAILURE',
+  'OTP_VALIDATION_FAILURE',
+  'TECHNICAL_ERROR',
+  'ENOENT',
+  'EACCES',
+]);
+
+/**
+ * Extrai um identificador técnico seguro para diagnóstico de exceções,
+ * retornando exclusivamente códigos conhecidos e um fallback fixo.
+ */
+export function getSafeDiagnosticCode(err: unknown): string {
+  if (!err || typeof err !== 'object') {
+    return 'UNKNOWN_ERROR';
+  }
+
+  // Se houver propriedade code estritamente na lista de códigos permitidos
+  const rawCode = (err as any).code;
+  if (typeof rawCode === 'string' && KNOWN_SAFE_DIAGNOSTIC_CODES.has(rawCode)) {
+    return rawCode;
+  }
+
+  if (err instanceof MaestroExecutionError) {
+    return err.code && KNOWN_SAFE_DIAGNOSTIC_CODES.has(err.code)
+      ? err.code
+      : 'MAESTRO_EXEC_ERROR';
+  }
+
+  if (err instanceof PreflightError) {
+    return err.code && KNOWN_SAFE_DIAGNOSTIC_CODES.has(err.code)
+      ? err.code
+      : 'PREFLIGHT_ERROR';
+  }
+
+  if (err instanceof OtpClientError) {
+    return 'OTP_CLIENT_ERROR';
+  }
+
+  if (err instanceof ScenarioSelectionError) {
+    return err.code && KNOWN_SAFE_DIAGNOSTIC_CODES.has(err.code)
+      ? err.code
+      : 'SCENARIO_NOT_FOUND';
+  }
+
+  return 'TECHNICAL_ERROR';
+}
+
+/**
+ * Determina se um erro ocorrido na execução de um cenário é fatal para a suíte.
+ * Baseia-se estritamente em classes e códigos de erro conhecidos.
+ * Erros desconhecidos são tratados preventivamente como fatais para evitar execuções inseguras.
+ */
+export function isFatalError(err: unknown): boolean {
+  if (!err) {
+    return true;
+  }
+
+  // Falha recuperável marcada explicitamente (ex: em testes ou falhas parciais controladas)
+  if ((err as any).isRecoverable === true) {
+    return false;
+  }
+
+  // Códigos de erro explícitos da infraestrutura
+  const code = (err as any)?.code;
+  if (
+    code === 'ENOENT' ||
+    code === 'SPAWN_FAILED' ||
+    code === 'PROCESS_ERROR' ||
+    code === 'TESTS_DIR_NOT_FOUND' ||
+    code === 'MAESTRO_NOT_FOUND' ||
+    code === 'EACCES' ||
+    code === 'MODULE_NOT_FOUND'
+  ) {
+    return true;
+  }
+
+  // Falha na inicialização do Maestro
+  if (err instanceof MaestroExecutionError) {
+    return true;
+  }
+
+  // Erro de diretório de testes inexistente
+  if (err instanceof ScenarioSelectionError && err.code === 'TESTS_DIR_NOT_FOUND') {
+    return true;
+  }
+
+  // Causa raiz do erro
+  const causeCode = (err as any)?.cause?.code;
+  if (causeCode === 'ENOENT' || causeCode === 'SPAWN_FAILED') {
+    return true;
+  }
+
+  // Por padrão de segurança, exceções desconhecidas não são assumidas como recuperáveis
+  return true;
+}
+
+/**
+ * Executa uma suíte de cenários sequencialmente (all ou por tag), consolidando os relatórios.
+ */
+export async function runSuite(options: RunSuiteOptions): Promise<RunSuiteResult> {
+  const projectRoot = options.projectRoot || path.resolve(process.cwd());
+  const env = options.env || process.env;
+  const platform = options.platform || process.platform;
+
+  // 1. Seleção e validação do conjunto de cenários
+  const selection = resolveScenarioSelection({
+    target: options.target,
+    tag: options.tag,
+    projectRoot,
+  });
+
+  const { scope, tag, scenarios } = selection;
+
+  // 2. Identificador único de sessão e diretório de artefatos
+  const sessionId = options.sessionId || generateSessionId();
+  const sessionDir = path.resolve(projectRoot, 'artifacts', 'results', sessionId);
+  fs.mkdirSync(sessionDir, { recursive: true });
+
+  // 3. Documentação do risco de reutilização de sessão quando executado sem ClearState
+  if (!options.clearState) {
+    console.log(
+      '[INFO] Execucao sem --clear-state: o estado previo do aplicativo sera preservado entre cenarios. Risco de interferencia ou reutilizacao indesejada de sessao autenticada.'
+    );
+  }
+
+  // 4. Cabeçalho estruturado da suíte
+  const scopeDescription =
+    scope === 'all'
+      ? 'Todos os cenários (all)'
+      : scope === 'tag'
+      ? `Por tag: '${tag}'`
+      : `Cenário individual: ${scenarios[0]?.id}`;
+
+  console.log('');
+  console.log('============================================================');
+  console.log('Maestro Test Runner — Execução de Suíte Mobile');
+  console.log(`Sessão:     ${sessionId}`);
+  console.log(`Escopo:     ${scopeDescription}`);
+  console.log(`Cenários:   ${scenarios.length} selecionado(s) (${scenarios.map((s) => s.id).join(', ')})`);
+  console.log(`ClearState: ${options.clearState ? 'Sim (CLEAR_STATE=true)' : 'Não (CLEAR_STATE=false)'}`);
+  console.log('============================================================');
+  console.log('');
+
+  const suiteStartTime = performance.now();
+  const results: RunScenarioResult[] = [];
+  const unexecutedScenarios: UnexecutedScenario[] = [];
+
+  // 5. Execução sequencial estrita dos cenários selecionados
+  for (let i = 0; i < scenarios.length; i++) {
+    const scenario = scenarios[i];
+    const isScenario12 = scenario.id === '12';
+    const scenarioReportPath = isScenario12
+      ? undefined
+      : path.resolve(sessionDir, `report-${scenario.id}.html`);
+
+    console.log(`>>> [${i + 1}/${scenarios.length}] Executando Cenário ${scenario.id}: ${scenario.name}...`);
+
+    const scenarioStartTime = performance.now();
+
+    try {
+      const result = await runScenario({
+        target: scenario.id,
+        scenario,
+        clearState: options.clearState,
+        projectRoot,
+        sessionId,
+        sessionDir,
+        reportPath: scenarioReportPath,
+        skipWriteReports: true,
+        spawnFn: options.spawnFn,
+        env,
+        platform,
+        fetchFn: options.fetchFn,
+      });
+
+      results.push(result);
+    } catch (err) {
+      const elapsedMs = Math.round(performance.now() - scenarioStartTime);
+      const safeCode = getSafeDiagnosticCode(err);
+      const fatal = isFatalError(err);
+
+      // Preservação do resultado parcial gerado internamente por runScenario
+      let errorResult: RunScenarioResult;
+      if (err && typeof err === 'object' && (err as any).scenarioResult) {
+        errorResult = (err as any).scenarioResult;
+        if (typeof errorResult.durationMs !== 'number' || errorResult.durationMs <= 0) {
+          errorResult.durationMs = elapsedMs;
+        }
+      } else {
+        errorResult = {
+          scenario,
+          sessionId,
+          reportPath: scenarioReportPath || path.resolve(sessionDir, `report-${scenario.id}.html`),
+          sessionDir,
+          durationMs: elapsedMs,
+          exitCode: 1,
+          status: 'ERROR',
+          failureCategory: 'TECHNICAL_ERROR',
+        };
+      }
+      results.push(errorResult);
+
+      if (fatal) {
+        console.error('');
+        console.error(`[FATAL] Falha fatal de infraestrutura no Cenário ${scenario.id} (codigo: ${safeCode}).`);
+        console.error('[FATAL] Interrompendo a execução da suíte para os cenários restantes.');
+        console.error('');
+
+        for (let j = i + 1; j < scenarios.length; j++) {
+          const unexecuted = scenarios[j];
+          unexecutedScenarios.push({
+            id: unexecuted.id,
+            name: unexecuted.name,
+            reason: `Execucao cancelada: interrupcao por falha fatal (${safeCode}) no cenario ${scenario.id}.`,
+          });
+        }
+        break;
+      } else {
+        console.warn('');
+        console.warn(`[AVISO] Falha recuperável no Cenário ${scenario.id} (codigo: ${safeCode}). Prosseguindo para o próximo cenário.`);
+        console.warn('');
+      }
+    }
+  }
+
+  // 6. Medição da duração observada total da suíte (tempo de relógio, sem soma de etapas aninhadas)
+  const suiteDurationMs = Math.round(performance.now() - suiteStartTime);
+
+  // 7. Determinação do status geral e exit code
+  let overallStatus: ScenarioExecutionStatus = 'PASS';
+  if (results.some((r) => r.status === 'ERROR') || unexecutedScenarios.length > 0) {
+    overallStatus = 'ERROR';
+  } else if (results.some((r) => r.status === 'FAIL')) {
+    overallStatus = 'FAIL';
+  } else if (results.length === 0) {
+    overallStatus = 'ERROR';
+  }
+
+  const exitCode = overallStatus === 'PASS' ? 0 : 1;
+
+  // 8. Emissão de relatórios estruturados consolidados
+  const { jsonPath, junitPath } = writeReports(results, sessionDir);
+  const suiteSummaryPath = writeSuiteSummary({
+    sessionId,
+    scope,
+    tag,
+    selectedScenarios: scenarios,
+    results,
+    unexecutedScenarios,
+    durationMs: suiteDurationMs,
+    overallStatus,
+    exitCode,
+    outputDir: sessionDir,
+  });
+
+  // 9. Resumo final legível no console
+  const passedCount = results.filter((r) => r.status === 'PASS').length;
+  const failedCount = results.filter((r) => r.status === 'FAIL').length;
+  const errorCount = results.filter((r) => r.status === 'ERROR').length;
+  const notRunCount = unexecutedScenarios.length;
+
+  console.log('');
+  console.log('============================================================');
+  console.log('Resumo Consolidado da Suíte');
+  console.log('------------------------------------------------------------');
+  console.log(`Sessão:        ${sessionId}`);
+  console.log(`Status Geral:  ${overallStatus}`);
+  console.log(`Exit Code:     ${exitCode}`);
+  console.log(`Duração Total: ${formatDuration(suiteDurationMs)} (${suiteDurationMs}ms)`);
+  console.log(
+    `Cenários:      ${scenarios.length} total | ${passedCount} pass | ${failedCount} fail | ${errorCount} error | ${notRunCount} não executado(s)`
+  );
+  if (notRunCount > 0) {
+    console.log('Cenários não executados:');
+    for (const u of unexecutedScenarios) {
+      console.log(`  - ${u.id} (${u.name}): ${u.reason}`);
+    }
+  }
+  console.log(`Relatório JSON:  ${jsonPath}`);
+  console.log(`Relatório JUnit: ${junitPath}`);
+  console.log(`Resumo da Suíte: ${suiteSummaryPath}`);
+  console.log('============================================================');
+  console.log('');
+
+  return {
+    sessionId,
+    sessionDir,
+    scope,
+    tag,
+    selectedScenarios: scenarios,
+    results,
+    unexecutedScenarios,
+    durationMs: suiteDurationMs,
+    exitCode,
+    status: overallStatus,
+    executionSummaryPath: jsonPath,
+    junitPath,
+    suiteSummaryPath,
+  };
 }

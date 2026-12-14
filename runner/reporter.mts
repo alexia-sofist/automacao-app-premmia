@@ -11,6 +11,10 @@ import type {
   ControlledFailureCategory,
   ScenarioExecutionStatus,
   StepStatus,
+  ExecutionScope,
+  UnexecutedScenario,
+  SuiteSummaryJson,
+  ScenarioInfo,
 } from './types.mts';
 
 export const CONTRACT_VERSION = '1.0.0';
@@ -378,4 +382,57 @@ export function writeReports(
   fs.writeFileSync(junitPath, xmlContent, 'utf-8');
 
   return { jsonPath, junitPath };
+}
+
+/**
+ * Grava suite-summary.json no diretório informado, detalhando escopo, cenários selecionados e não executados.
+ */
+export function writeSuiteSummary(options: {
+  sessionId: string;
+  scope: ExecutionScope;
+  tag?: string;
+  selectedScenarios: ScenarioInfo[];
+  results: RunScenarioResult[];
+  unexecutedScenarios: UnexecutedScenario[];
+  durationMs: number;
+  overallStatus: ScenarioExecutionStatus;
+  exitCode: number;
+  outputDir: string;
+}): string {
+  fs.mkdirSync(options.outputDir, { recursive: true });
+
+  const summaryJson = generateExecutionSummaryJson(options.results);
+  const suiteSummary: SuiteSummaryJson = {
+    contractVersion: CONTRACT_VERSION,
+    sessionId: sanitizeSessionId(options.sessionId),
+    scope: options.scope,
+    ...(options.tag ? { tag: options.tag } : {}),
+    selectedScenarios: options.selectedScenarios.map((s) => ({ id: s.id, name: s.name })),
+    totals: summaryJson.totals,
+    scenarios: summaryJson.scenarios,
+    unexecutedScenarios: options.unexecutedScenarios,
+    overallStatus: options.overallStatus,
+    exitCode: options.exitCode,
+    durationMs: options.durationMs,
+    artifacts: {
+      executionSummaryJson: 'execution-summary.json',
+      junitXml: 'junit.xml',
+      scenarioReports: Object.fromEntries(
+        options.results.map((r) => {
+          const reports = [path.basename(r.reportPath)];
+          if (r.stageAReportPath && !reports.includes(path.basename(r.stageAReportPath))) {
+            reports.push(path.basename(r.stageAReportPath));
+          }
+          if (r.stageBReportPath && !reports.includes(path.basename(r.stageBReportPath))) {
+            reports.push(path.basename(r.stageBReportPath));
+          }
+          return [r.scenario.id, reports];
+        })
+      ),
+    },
+  };
+
+  const suiteJsonPath = path.resolve(options.outputDir, 'suite-summary.json');
+  fs.writeFileSync(suiteJsonPath, JSON.stringify(suiteSummary, null, 2), 'utf-8');
+  return suiteJsonPath;
 }

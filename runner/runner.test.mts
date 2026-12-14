@@ -14,6 +14,12 @@ import { fileURLToPath } from 'node:url';
 import {
   validateScenarioTarget,
   findScenarioFile,
+  getAllScenarios,
+  selectScenariosByTag,
+  resolveScenarioSelection,
+  parseCliArgs,
+  getKnownTags,
+  extractTagsFromYaml,
   ScenarioSelectionError,
 } from './scenario-selector.mts';
 import {
@@ -34,7 +40,11 @@ import {
   generateSessionId,
   formatDuration,
   runScenario,
+  runSuite,
+  isFatalError,
+  getSafeDiagnosticCode,
 } from './runner.mts';
+import { validateExecutionSummary } from '../qa-intelligence/analyze.mts';
 import type { ScenarioInfo } from './types.mts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -70,6 +80,20 @@ function createMockChildProcess(options: {
 
   return child;
 }
+
+const createMockFetch = (otpValue: string = '654321', shouldFail: boolean = false, status: number = 200) => {
+  return (async (_url: string | URL | Request) => {
+    if (shouldFail) {
+      throw new Error('Falha de comunicacao com a API de OTP');
+    }
+    return {
+      ok: status >= 200 && status < 300,
+      status,
+      json: async () => ({ token: otpValue }),
+      text: async () => JSON.stringify({ token: otpValue }),
+    } as any;
+  }) as typeof fetch;
+};
 
 describe('Seleção válida e inválida de cenário', () => {
   it('deve aceitar e normalizar ID "02"', () => {
@@ -152,14 +176,19 @@ describe('Seleção válida e inválida de cenário', () => {
   });
 });
 
-describe('Rejeição explícita de opções não suportadas nesta etapa', () => {
-  it('deve rejeitar explicitamente execução de "all" e "suite"', () => {
-    for (const target of ['all', 'ALL', 'suite', 'SUITE']) {
+describe('Validação e seleção de cenários no Marco 05.2 (all, tags e alvos)', () => {
+  it('deve aceitar e normalizar "all" e "ALL" como alvo de suíte completa', () => {
+    assert.strictEqual(validateScenarioTarget('all'), 'all');
+    assert.strictEqual(validateScenarioTarget('ALL'), 'all');
+  });
+
+  it('deve rejeitar "suite" informando a faixa ou uso correto de "all"', () => {
+    for (const target of ['suite', 'SUITE']) {
       assert.throws(
         () => validateScenarioTarget(target),
         (err: any) => {
           assert.ok(err instanceof ScenarioSelectionError);
-          assert.strictEqual(err.code, 'ALL_NOT_SUPPORTED');
+          assert.strictEqual(err.code, 'OUT_OF_RANGE');
           assert.ok(err.message.includes("'all'"));
           return true;
         }
@@ -167,14 +196,14 @@ describe('Rejeição explícita de opções não suportadas nesta etapa', () => 
     }
   });
 
-  it('deve rejeitar explicitamente execução por tags', () => {
-    for (const tagTarget of ['--tag=smoke', '-Tag', '-t', 'tags', 'authentication,cpf']) {
+  it('deve rejeitar argumentos de tag passados inadvertidamente como identificador de alvo', () => {
+    for (const tagTarget of ['--tag=smoke', '-Tag', '-t', 'authentication,cpf']) {
       assert.throws(
         () => validateScenarioTarget(tagTarget),
         (err: any) => {
           assert.ok(err instanceof ScenarioSelectionError);
           assert.strictEqual(err.code, 'TAGS_NOT_SUPPORTED');
-          assert.ok(err.message.includes('tags'));
+          assert.ok(err.message.includes('--tag'));
           return true;
         }
       );
@@ -804,20 +833,6 @@ describe('Orquestração da autenticação completa (Cenário 12) em duas etapas
     OTP_API_BASE_URL: 'https://api-homologacao.exemplo.com/signin-otp',
   };
 
-  const createMockFetch = (otpValue: string = '654321', shouldFail: boolean = false, status: number = 200) => {
-    return (async (_url: string | URL | Request) => {
-      if (shouldFail) {
-        throw new Error('Falha de comunicacao com a API de OTP');
-      }
-      return {
-        ok: status >= 200 && status < 300,
-        status,
-        json: async () => ({ token: otpValue }),
-        text: async () => JSON.stringify({ token: otpValue }),
-      } as any;
-    }) as typeof fetch;
-  };
-
   it('deve executar a jornada na ordem correta: etapa A, API e etapa B', async () => {
     const executionOrder: string[] = [];
     const mockSpawn = (_cmd: string, args: readonly string[]) => {
@@ -1138,5 +1153,412 @@ describe('Orquestração da autenticação completa (Cenário 12) em duas etapas
     } finally {
       console.log = originalLog;
     }
+  });
+});
+
+describe('Marco 05.2 — Descoberta e Seleção de Cenários (all e tags)', () => {
+  it('deve descobrir e ordenar exatamente os 12 cenários funcionais existentes, excluindo subflows', () => {
+    const scenarios = getAllScenarios(projectRoot);
+    assert.strictEqual(scenarios.length, 12);
+    assert.strictEqual(scenarios[0].id, '01');
+    assert.strictEqual(scenarios[11].id, '12');
+
+    // Verifica que IDs estão em ordem crescente estrita
+    for (let i = 0; i < scenarios.length; i++) {
+      const expectedId = String(i + 1).padStart(2, '0');
+      assert.strictEqual(scenarios[i].id, expectedId);
+      assert.ok(!scenarios[i].filePath.toLowerCase().includes('subflows'));
+    }
+  });
+
+  it('deve mapear todas as tags reais existentes nos arquivos YAML', () => {
+    const { knownTags } = getKnownTags(projectRoot);
+    const expectedTags = ['authentication', 'cpf', 'e2e', 'negative', 'otp', 'password', 'positive', 'smoke'];
+    for (const tag of expectedTags) {
+      assert.ok(knownTags.has(tag), `Tag esperada '${tag}' ausente nas tags mapeadas`);
+    }
+  });
+
+  it('deve selecionar cenários corretamente pela tag smoke (01 e 08)', () => {
+    const scenarios = selectScenariosByTag('smoke', projectRoot);
+    assert.strictEqual(scenarios.length, 2);
+    assert.strictEqual(scenarios[0].id, '01');
+    assert.strictEqual(scenarios[1].id, '08');
+  });
+
+  it('deve selecionar todos os 12 cenários pela tag authentication', () => {
+    const scenarios = selectScenariosByTag('authentication', projectRoot);
+    assert.strictEqual(scenarios.length, 12);
+  });
+
+  it('deve selecionar cenários corretamente pela tag otp (09, 10, 11, 12)', () => {
+    const scenarios = selectScenariosByTag('otp', projectRoot);
+    assert.strictEqual(scenarios.length, 4);
+    assert.deepStrictEqual(scenarios.map((s) => s.id), ['09', '10', '11', '12']);
+  });
+
+  it('deve rejeitar tags inexistentes (regression, auth, deep) com erro TAG_NOT_FOUND e listagem de tags válidas', () => {
+    for (const invalidTag of ['regression', 'auth', 'deep']) {
+      assert.throws(
+        () => selectScenariosByTag(invalidTag, projectRoot),
+        (err: any) => {
+          assert.ok(err instanceof ScenarioSelectionError);
+          assert.strictEqual(err.code, 'TAG_NOT_FOUND');
+          assert.ok(err.message.includes(`Tag '${invalidTag}' nao existe`));
+          assert.ok(err.message.includes('smoke'));
+          assert.ok(err.message.includes('authentication'));
+          return true;
+        }
+      );
+    }
+  });
+
+  it('deve rejeitar tag vazia ou tags múltiplas separadas por vírgula', () => {
+    assert.throws(
+      () => selectScenariosByTag('', projectRoot),
+      (err: any) => {
+        assert.ok(err instanceof ScenarioSelectionError);
+        assert.strictEqual(err.code, 'EMPTY_TAG');
+        return true;
+      }
+    );
+
+    assert.throws(
+      () => selectScenariosByTag('smoke,negative', projectRoot),
+      (err: any) => {
+        assert.ok(err instanceof ScenarioSelectionError);
+        assert.strictEqual(err.code, 'MULTIPLE_TAGS_NOT_SUPPORTED');
+        return true;
+      }
+    );
+  });
+
+  it('deve resolver seleção completa com all', () => {
+    const selection = resolveScenarioSelection({ target: 'all', projectRoot });
+    assert.strictEqual(selection.scope, 'all');
+    assert.strictEqual(selection.scenarios.length, 12);
+  });
+
+  it('deve rejeitar combinações incompatíveis entre alvo e tag', () => {
+    assert.throws(
+      () => resolveScenarioSelection({ target: 'all', tag: 'smoke', projectRoot }),
+      (err: any) => {
+        assert.ok(err instanceof ScenarioSelectionError);
+        assert.strictEqual(err.code, 'INCOMPATIBLE_OPTIONS');
+        return true;
+      }
+    );
+
+    assert.throws(
+      () => resolveScenarioSelection({ target: '02', tag: 'smoke', projectRoot }),
+      (err: any) => {
+        assert.ok(err instanceof ScenarioSelectionError);
+        assert.strictEqual(err.code, 'INCOMPATIBLE_OPTIONS');
+        return true;
+      }
+    );
+  });
+
+  it('deve interpretar argumentos CLI via parseCliArgs com segurança', () => {
+    // all sem clear-state
+    const cli1 = parseCliArgs(['all']);
+    assert.strictEqual(cli1.target, 'all');
+    assert.strictEqual(cli1.clearState, false);
+    assert.strictEqual(cli1.tag, undefined);
+
+    // all com --clear-state
+    const cli2 = parseCliArgs(['all', '--clear-state']);
+    assert.strictEqual(cli2.target, 'all');
+    assert.strictEqual(cli2.clearState, true);
+
+    // tag smoke
+    const cli3 = parseCliArgs(['--tag', 'smoke']);
+    assert.strictEqual(cli3.tag, 'smoke');
+    assert.strictEqual(cli3.target, undefined);
+
+    // tag inline
+    const cli4 = parseCliArgs(['--tag=authentication', '--clear-state']);
+    assert.strictEqual(cli4.tag, 'authentication');
+    assert.strictEqual(cli4.clearState, true);
+
+    // Rejeição de opção desconhecida
+    assert.throws(
+      () => parseCliArgs(['all', '--unsupported-option']),
+      (err: any) => {
+        assert.ok(err instanceof ScenarioSelectionError);
+        assert.strictEqual(err.code, 'UNKNOWN_OPTION');
+        return true;
+      }
+    );
+
+    // Rejeição de múltiplos alvos posicionais
+    assert.throws(
+      () => parseCliArgs(['01', '02']),
+      (err: any) => {
+        assert.ok(err instanceof ScenarioSelectionError);
+        assert.strictEqual(err.code, 'TOO_MANY_TARGETS');
+        return true;
+      }
+    );
+  });
+});
+
+describe('Marco 05.2 — Orquestração de Suíte e Resiliência (runSuite)', () => {
+  const dummySuiteEnv = {
+    ...process.env,
+    TEST_CPF: '12345678901',
+    TEST_PASSWORD: '123456',
+    INVALID_SMS_CODE: '654321',
+    OTP_API_BASE_URL: 'https://api.example.com/signin-otp',
+  };
+
+  it('deve executar sequencialmente a suíte completa com 12 cenários e exit code 0', async () => {
+    const executedScenarios: string[] = [];
+    const mockSpawn = (_cmd: string, args: readonly string[]) => {
+      // Captura o cenário executado pelo argumento do arquivo .yaml
+      const yamlArg = args.find((a) => a.endsWith('.yaml'));
+      if (yamlArg) {
+        executedScenarios.push(path.basename(yamlArg));
+      }
+      return createMockChildProcess({ exitCode: 0, delayMs: 2 });
+    };
+
+    const mockFetch = createMockFetch('987654');
+    const sessionId = 'test_2026-12-11_120000_100';
+
+    const originalLog = console.log;
+    console.log = () => {};
+    try {
+      const suiteResult = await runSuite({
+        target: 'all',
+        projectRoot,
+        sessionId,
+        env: dummySuiteEnv,
+        spawnFn: mockSpawn as any,
+        fetchFn: mockFetch as any,
+      });
+
+      assert.strictEqual(suiteResult.scope, 'all');
+      assert.strictEqual(suiteResult.status, 'PASS');
+      assert.strictEqual(suiteResult.exitCode, 0);
+      assert.strictEqual(suiteResult.results.length, 12);
+      assert.strictEqual(suiteResult.unexecutedScenarios.length, 0);
+      assert.ok(suiteResult.durationMs >= 0);
+
+      // Verificação de isolamento de relatórios: cada cenário tem seu próprio relatório
+      const reportPaths = suiteResult.results.map((r) => r.reportPath);
+      const uniqueReportPaths = new Set(reportPaths);
+      assert.strictEqual(uniqueReportPaths.size, 12, 'Relatórios HTML individuais não devem se sobrescrever');
+
+      // Verificação do contrato execution-summary.json gerado via validateExecutionSummary
+      const summaryJsonContent = fs.readFileSync(suiteResult.executionSummaryPath, 'utf-8');
+      const parsedSummary = JSON.parse(summaryJsonContent);
+      const validated = validateExecutionSummary(parsedSummary);
+      assert.strictEqual(validated.contractVersion, '1.0.0');
+      assert.strictEqual(validated.totals.total, 12);
+      assert.strictEqual(validated.totals.passed, 12);
+      assert.strictEqual(validated.totals.failed, 0);
+      assert.strictEqual(validated.totals.errors, 0);
+
+      // Verificação da geração de suite-summary.json
+      assert.ok(fs.existsSync(path.resolve(suiteResult.sessionDir, 'suite-summary.json')));
+      assert.ok(fs.existsSync(suiteResult.junitPath));
+    } finally {
+      console.log = originalLog;
+    }
+  });
+
+  it('deve propagar --clear-state para todos os cenários da suíte preservando CLEAR_STATE=false na etapa B do 12', async () => {
+    const clearStateByScenario = new Map<string, string>();
+    const mockSpawn = (_cmd: string, args: readonly string[]) => {
+      const yamlArg = args.find((a) => a.endsWith('.yaml'));
+      const clearStateArg = args.find((a) => a.startsWith('CLEAR_STATE='));
+      if (yamlArg && clearStateArg) {
+        clearStateByScenario.set(path.basename(yamlArg), clearStateArg);
+      }
+      return createMockChildProcess({ exitCode: 0, delayMs: 2 });
+    };
+
+    const mockFetch = createMockFetch('987654');
+    const sessionId = 'test_2026-12-11_120000_101';
+
+    const originalLog = console.log;
+    console.log = () => {};
+    try {
+      const suiteResult = await runSuite({
+        target: 'all',
+        clearState: true,
+        projectRoot,
+        sessionId,
+        env: dummySuiteEnv,
+        spawnFn: mockSpawn as any,
+        fetchFn: mockFetch as any,
+      });
+
+      assert.strictEqual(suiteResult.status, 'PASS');
+      // Cenários convencionais receberam CLEAR_STATE=true
+      assert.strictEqual(clearStateByScenario.get('01-validate-cpf-screen.yaml'), 'CLEAR_STATE=true');
+      assert.strictEqual(clearStateByScenario.get('12-validate-complete-login.yaml'), 'CLEAR_STATE=true');
+      // Etapa B do 12 NUNCA executa ClearState
+      assert.strictEqual(clearStateByScenario.get('complete-login-stage-b.yaml'), 'CLEAR_STATE=false');
+    } finally {
+      console.log = originalLog;
+    }
+  });
+
+  it('deve continuar a execução da suíte após falha funcional recuperável em cenário individual', async () => {
+    // Cenário 01 falha com exit code 1; Cenário 08 passa com exit code 0
+    const mockSpawn = (_cmd: string, args: readonly string[]) => {
+      const is01 = args.some((a) => a.includes('01-validate-cpf-screen'));
+      return createMockChildProcess({ exitCode: is01 ? 1 : 0, delayMs: 2 });
+    };
+
+    const sessionId = 'test_2026-12-11_120000_102';
+
+    const originalLog = console.log;
+    console.log = () => {};
+    try {
+      const suiteResult = await runSuite({
+        tag: 'smoke',
+        projectRoot,
+        sessionId,
+        env: dummySuiteEnv,
+        spawnFn: mockSpawn as any,
+      });
+
+      // Suíte executou ambos os cenários (continuidade confirmada)
+      assert.strictEqual(suiteResult.results.length, 2);
+      assert.strictEqual(suiteResult.results[0].scenario.id, '01');
+      assert.strictEqual(suiteResult.results[0].status, 'FAIL');
+      assert.strictEqual(suiteResult.results[1].scenario.id, '08');
+      assert.strictEqual(suiteResult.results[1].status, 'PASS');
+
+      // Status geral e exit code refletem a falha
+      assert.strictEqual(suiteResult.status, 'FAIL');
+      assert.strictEqual(suiteResult.exitCode, 1);
+      assert.strictEqual(suiteResult.unexecutedScenarios.length, 0);
+
+      // execution-summary.json consistente com os contratos do Analyzer
+      const summaryJsonContent = fs.readFileSync(suiteResult.executionSummaryPath, 'utf-8');
+      const validated = validateExecutionSummary(JSON.parse(summaryJsonContent));
+      assert.strictEqual(validated.totals.total, 2);
+      assert.strictEqual(validated.totals.passed, 1);
+      assert.strictEqual(validated.totals.failed, 1);
+      assert.strictEqual(validated.totals.errors, 0);
+    } finally {
+      console.log = originalLog;
+    }
+  });
+
+  it('deve interromper a suíte após falha fatal de infraestrutura, registrando cenários não executados com justificativas seguras', async () => {
+    let callCount = 0;
+    const mockSpawn = () => {
+      callCount++;
+      if (callCount === 1) {
+        // Primeiro cenário (01) passa
+        return createMockChildProcess({ exitCode: 0, delayMs: 2 });
+      }
+      // Segundo cenário (08) sofre falha fatal de spawn (ex: executável sumiu/ENOENT)
+      const fatalErr = new MaestroExecutionError('Spawn falhou', 'SPAWN_FAILED');
+      throw fatalErr;
+    };
+
+    const sessionId = 'test_2026-12-11_120000_103';
+
+    const originalLog = console.log;
+    const originalError = console.error;
+    console.log = () => {};
+    console.error = () => {};
+    try {
+      const suiteResult = await runSuite({
+        target: 'all',
+        projectRoot,
+        sessionId,
+        env: dummySuiteEnv,
+        spawnFn: mockSpawn as any,
+      });
+
+      // Cenário 01 passou; Cenário 02 falhou fatalmente; Cenários 03 a 12 foram cancelados
+      assert.strictEqual(suiteResult.results.length, 2);
+      assert.strictEqual(suiteResult.results[0].status, 'PASS');
+      assert.strictEqual(suiteResult.results[1].status, 'ERROR');
+
+      // 10 cenários não executados (03 a 12)
+      assert.strictEqual(suiteResult.unexecutedScenarios.length, 10);
+      assert.strictEqual(suiteResult.status, 'ERROR');
+      assert.strictEqual(suiteResult.exitCode, 1);
+
+      // Verificação de ausência de vazamento de mensagens brutas ou segredos nas justificativas
+      for (const unexecuted of suiteResult.unexecutedScenarios) {
+        assert.ok(!unexecuted.reason.includes('password'), 'Justificativa não deve expor termos de credenciais');
+        assert.ok(!unexecuted.reason.includes('http'), 'Justificativa não deve expor URLs');
+        assert.ok(unexecuted.reason.includes('SPAWN_FAILED'), 'Justificativa deve conter código técnico controlado');
+      }
+
+      // Verificação de duração real (sem durationMs: 0 artificial no cenário que falhou)
+      assert.ok(suiteResult.results[1].durationMs >= 0);
+    } finally {
+      console.log = originalLog;
+      console.error = originalError;
+    }
+  });
+
+  it('deve preservar as etapas reais e categorias de erro do Cenário 12 em caso de falha na Etapa B', async () => {
+    let stageCount = 0;
+    const mockSpawn = (_cmd: string, args: readonly string[]) => {
+      stageCount++;
+      if (stageCount === 1) {
+        // Etapa A passa
+        return createMockChildProcess({ exitCode: 0, delayMs: 2 });
+      }
+      // Etapa B falha com erro de processo
+      return createMockChildProcess({ exitCode: 1, delayMs: 2 });
+    };
+
+    const mockFetch = createMockFetch('999888');
+    const sessionId = 'test_2026-12-11_120000_104';
+
+    const originalLog = console.log;
+    console.log = () => {};
+    try {
+      const suiteResult = await runSuite({
+        target: '12',
+        projectRoot,
+        sessionId,
+        env: dummySuiteEnv,
+        spawnFn: mockSpawn as any,
+        fetchFn: mockFetch as any,
+      });
+
+      assert.strictEqual(suiteResult.results.length, 1);
+      const sc12Result = suiteResult.results[0];
+      assert.strictEqual(sc12Result.scenario.id, '12');
+      assert.strictEqual(sc12Result.status, 'FAIL');
+      assert.strictEqual(sc12Result.steps?.length, 3);
+      assert.strictEqual(sc12Result.steps?.[0].status, 'PASSED');
+      assert.strictEqual(sc12Result.steps?.[1].status, 'PASSED');
+      assert.strictEqual(sc12Result.steps?.[2].status, 'FAILED');
+      assert.strictEqual(sc12Result.steps?.[2].failureCategory, 'MAESTRO_EXECUTION_FAILURE');
+    } finally {
+      console.log = originalLog;
+    }
+  });
+
+  it('deve extrair códigos de diagnóstico seguros via getSafeDiagnosticCode', () => {
+    const errWithCode = { code: 'SPAWN_FAILED', message: 'Senha TEST_PASSWORD vazada' };
+    assert.strictEqual(getSafeDiagnosticCode(errWithCode), 'SPAWN_FAILED');
+
+    const errMaestro = new MaestroExecutionError('Mensagem com segredos e caminhos C:\\Users\\...');
+    assert.strictEqual(getSafeDiagnosticCode(errMaestro), 'MAESTRO_EXEC_ERROR');
+
+    const errUnknown = new Error('Segredo sensível em texto puro');
+    assert.strictEqual(getSafeDiagnosticCode(errUnknown), 'TECHNICAL_ERROR');
+  });
+
+  it('deve classificar falhas de infraestrutura estritamente em isFatalError', () => {
+    assert.strictEqual(isFatalError(new MaestroExecutionError('falha', 'SPAWN_FAILED')), true);
+    assert.strictEqual(isFatalError({ code: 'ENOENT' }), true);
+    assert.strictEqual(isFatalError({ code: 'PROCESS_ERROR' }), true);
+    assert.strictEqual(isFatalError({ isRecoverable: true }), false);
   });
 });

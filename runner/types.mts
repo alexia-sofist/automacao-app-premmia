@@ -35,9 +35,13 @@ export type SpawnFunction = (
 
 export interface RunScenarioOptions {
   target?: string;
+  scenario?: ScenarioInfo;
   clearState?: boolean;
   projectRoot?: string;
   sessionId?: string;
+  sessionDir?: string;
+  reportPath?: string;
+  skipWriteReports?: boolean;
   spawnFn?: SpawnFunction;
   env?: NodeJS.ProcessEnv;
   platform?: string;
@@ -74,4 +78,73 @@ export interface RunScenarioResult {
   status?: ScenarioExecutionStatus;
   steps?: ScenarioStepResult[];
   failureCategory?: ControlledFailureCategory;
+}
+
+export type ExecutionScope = 'single' | 'all' | 'tag';
+
+export interface UnexecutedScenario {
+  id: string;
+  name: string;
+  reason: string;
+}
+
+export interface RunSuiteOptions {
+  target?: string;
+  tag?: string;
+  clearState?: boolean;
+  projectRoot?: string;
+  sessionId?: string;
+  spawnFn?: SpawnFunction;
+  env?: NodeJS.ProcessEnv;
+  platform?: string;
+  fetchFn?: typeof fetch;
+}
+
+export interface RunSuiteResult {
+  sessionId: string;
+  sessionDir: string;
+  scope: ExecutionScope;
+  tag?: string;
+  selectedScenarios: ScenarioInfo[];
+  results: RunScenarioResult[];
+  unexecutedScenarios: UnexecutedScenario[];
+  durationMs: number;
+  exitCode: number;
+  status: ScenarioExecutionStatus;
+  executionSummaryPath: string;
+  junitPath: string;
+  suiteSummaryPath?: string;
+}
+
+export interface SuiteSummaryJson {
+  contractVersion: string;
+  sessionId: string;
+  scope: ExecutionScope;
+  tag?: string;
+  selectedScenarios: Array<{ id: string; name: string }>;
+  totals: {
+    total: number;
+    passed: number;
+    failed: number;
+    errors: number;
+    skipped: number;
+    durationMs: number;
+  };
+  scenarios: Array<{
+    id: string;
+    name: string;
+    status: ScenarioExecutionStatus;
+    durationMs: number | null;
+    exitCode: number | null;
+    failureCategory?: ControlledFailureCategory;
+  }>;
+  unexecutedScenarios: UnexecutedScenario[];
+  overallStatus: ScenarioExecutionStatus;
+  exitCode: number;
+  durationMs: number;
+  artifacts: {
+    executionSummaryJson: string;
+    junitXml: string;
+    scenarioReports: Record<string, string[]>;
+  };
 }
