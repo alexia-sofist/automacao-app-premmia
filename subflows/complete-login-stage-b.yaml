@@ -8,7 +8,7 @@ appId: com.brapp.work
 # Passo 1: Recarregar os Page Objects necessários caso ainda não carregados
 - runFlow:
     when:
-      true: ${typeof output === 'undefined' || typeof output.authentication === 'undefined' || typeof output.home === 'undefined'}
+      true: ${typeof output === 'undefined' || typeof output.authentication === 'undefined' || typeof output.home === 'undefined' || typeof output.onboarding === 'undefined'}
     file: load-pages.yaml
 
 # Passo 2: Confirmar a permanência na tela de confirmação SMS
@@ -68,14 +68,27 @@ appId: com.brapp.work
 - assertNotVisible:
     id: ${output.authentication.otpCodeInput}
 
-# Passo 10: Sincronização condicional da Home e tratamento do popup promocional
-# 10.1: Aguardar visibilidade do cabeçalho da Home OU do botão de fechamento do popup
+# Passo 10: Sincronização condicional da Home e tratamento do onboarding e popup promocional
+# 10.1: Aguardar cabeçalho da Home OU fechamento do onboarding OU fechamento do popup
 - extendedWaitUntil:
     visible:
-      id: ${output.home.homeHeaderContainer + '|' + output.home.homePopupCloseButton}
+      id: ${output.home.homeHeaderContainer + '|' + output.home.homePopupCloseButton + '|' + output.onboarding.closeIconButton}
     timeout: 20000
 
-# 10.2: Caso o botão de fechamento esteja visível, acioná-lo e aguardar desaparecimento do modal
+# 10.2: Fechar o onboarding se estiver presente
+- runFlow:
+    when:
+      visible:
+        id: ${output.onboarding.closeIconButton}
+    commands:
+      - tapOn:
+          id: ${output.onboarding.closeIconButton}
+      - extendedWaitUntil:
+          notVisible:
+            id: ${output.onboarding.closeIconButton}
+          timeout: 10000
+
+# Fechar o popup promocional se estiver presente
 - runFlow:
     when:
       visible:
@@ -88,13 +101,30 @@ appId: com.brapp.work
             id: ${output.home.homePopupModal}
           timeout: 10000
 
-# 10.3: Aguardar visibilidade do avatar autenticado OU do botão de fechamento do popup
+# 10.3: Aguardar avatar autenticado OU fechamento do onboarding OU fechamento do popup
 - extendedWaitUntil:
     visible:
-      id: ${output.home.authenticatedIndicator + '|' + output.home.homePopupCloseButton}
+      id: ${output.home.authenticatedIndicator + '|' + output.home.homePopupCloseButton + '|' + output.onboarding.closeIconButton}
     timeout: 10000
 
-# 10.4: Caso o botão de fechamento esteja visível, acioná-lo e aguardar desaparecimento do modal
+# 10.4: Tratar o onboarding caso apareça após a primeira sincronização
+- runFlow:
+    when:
+      visible:
+        id: ${output.onboarding.closeIconButton}
+    commands:
+      - tapOn:
+          id: ${output.onboarding.closeIconButton}
+      - extendedWaitUntil:
+          notVisible:
+            id: ${output.onboarding.closeIconButton}
+          timeout: 10000
+      - extendedWaitUntil:
+          visible:
+            id: ${output.home.authenticatedIndicator + '|' + output.home.homePopupCloseButton}
+          timeout: 10000
+
+# Fechar o popup promocional se estiver presente
 - runFlow:
     when:
       visible:
