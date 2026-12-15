@@ -106,8 +106,8 @@ describe('Seleção válida e inválida de cenário', () => {
     assert.strictEqual(id, '02');
   });
 
-  it('deve aceitar IDs válidos entre 01 e 12', () => {
-    for (let i = 1; i <= 12; i++) {
+  it('deve aceitar IDs válidos entre 01 e 14', () => {
+    for (let i = 1; i <= 14; i++) {
       const input = String(i);
       const expected = String(i).padStart(2, '0');
       assert.strictEqual(validateScenarioTarget(input), expected);
@@ -118,6 +118,15 @@ describe('Seleção válida e inválida de cenário', () => {
     assert.strictEqual(validateScenarioTarget('12'), '12');
     assert.strictEqual(validateScenarioTarget('012'), '12');
     assert.strictEqual(validateScenarioTarget('12-validate-complete-login'), '12');
+  });
+
+  it('deve aceitar e normalizar identificadores dos cenários 13 e 14 ("13", "013", "13-validate-successful-logout", "14", "14-validate-logout-cancellation")', () => {
+    assert.strictEqual(validateScenarioTarget('13'), '13');
+    assert.strictEqual(validateScenarioTarget('013'), '13');
+    assert.strictEqual(validateScenarioTarget('13-validate-successful-logout'), '13');
+    assert.strictEqual(validateScenarioTarget('14'), '14');
+    assert.strictEqual(validateScenarioTarget('014'), '14');
+    assert.strictEqual(validateScenarioTarget('14-validate-logout-cancellation'), '14');
   });
 
   it('deve rejeitar alvo ausente ou vazio', () => {
@@ -133,8 +142,8 @@ describe('Seleção válida e inválida de cenário', () => {
     }
   });
 
-  it('deve rejeitar IDs numéricos fora da faixa permitida (00, 13, 99)', () => {
-    for (const outOfRange of ['00', '0', '13', '99']) {
+  it('deve rejeitar IDs numéricos fora da faixa permitida (00, 15, 99)', () => {
+    for (const outOfRange of ['00', '0', '15', '99']) {
       assert.throws(
         () => validateScenarioTarget(outOfRange),
         (err: any) => {
@@ -158,6 +167,22 @@ describe('Seleção válida e inválida de cenário', () => {
     const scenario = findScenarioFile('12', projectRoot);
     assert.strictEqual(scenario.id, '12');
     assert.ok(scenario.name.includes('12-validate-complete-login'));
+    assert.ok(scenario.filePath.endsWith('.yaml'));
+    assert.ok(fs.existsSync(scenario.filePath));
+  });
+
+  it('deve localizar com sucesso o arquivo do cenário 13 na estrutura real', () => {
+    const scenario = findScenarioFile('13', projectRoot);
+    assert.strictEqual(scenario.id, '13');
+    assert.ok(scenario.name.includes('13-validate-successful-logout'));
+    assert.ok(scenario.filePath.endsWith('.yaml'));
+    assert.ok(fs.existsSync(scenario.filePath));
+  });
+
+  it('deve localizar com sucesso o arquivo do cenário 14 na estrutura real', () => {
+    const scenario = findScenarioFile('14', projectRoot);
+    assert.strictEqual(scenario.id, '14');
+    assert.ok(scenario.name.includes('14-validate-logout-cancellation'));
     assert.ok(scenario.filePath.endsWith('.yaml'));
     assert.ok(fs.existsSync(scenario.filePath));
   });
@@ -540,6 +565,30 @@ describe('Proteção de dados sensíveis e preflight', () => {
     assert.strictEqual((preflight.childEnv as any).MAESTRO_OTP_CODE, undefined);
   });
 
+  it('preflight dos cenários 13 e 14 valida identificação de OTP (needsOtpApi, needsCpf, needsPassword)', () => {
+    const fullEnv = {
+      TEST_CPF: '01234567890',
+      TEST_PASSWORD: '012345',
+      OTP_API_BASE_URL: 'https://api-homologacao.exemplo.com/signin-otp',
+    };
+
+    const sc13Path = path.resolve(projectRoot, 'tests', 'authentication', '13-validate-successful-logout.yaml');
+    const p13 = runPreflight(sc13Path, fullEnv);
+    assert.strictEqual(p13.needsCpf, true);
+    assert.strictEqual(p13.needsPassword, true);
+    assert.strictEqual(p13.needsOtpApi, true);
+    assert.strictEqual(p13.childEnv.MAESTRO_TEST_CPF, '01234567890');
+    assert.strictEqual(p13.childEnv.MAESTRO_TEST_PASSWORD, '012345');
+
+    const sc14Path = path.resolve(projectRoot, 'tests', 'authentication', '14-validate-logout-cancellation.yaml');
+    const p14 = runPreflight(sc14Path, fullEnv);
+    assert.strictEqual(p14.needsCpf, true);
+    assert.strictEqual(p14.needsPassword, true);
+    assert.strictEqual(p14.needsOtpApi, true);
+    assert.strictEqual(p14.childEnv.MAESTRO_TEST_CPF, '01234567890');
+    assert.strictEqual(p14.childEnv.MAESTRO_TEST_PASSWORD, '012345');
+  });
+
   it('zeros à esquerda são rigorosamente preservados', () => {
     const sc11Path = path.resolve(projectRoot, 'tests', 'authentication', '11-validate-invalid-sms-code.yaml');
     const preflight = runPreflight(sc11Path, {
@@ -604,8 +653,8 @@ describe('Proteção de dados sensíveis e preflight', () => {
     }
   });
 
-  it('as referências aos nomes de variáveis nos fluxos 01 a 12 e subflow da etapa B correspondem estritamente ao contrato do runner', () => {
-    for (let i = 1; i <= 12; i++) {
+  it('as referências aos nomes de variáveis nos fluxos 01 a 14 e subflow da etapa B correspondem estritamente ao contrato do runner', () => {
+    for (let i = 1; i <= 14; i++) {
       const id = String(i).padStart(2, '0');
       const sc = findScenarioFile(id, projectRoot);
       const content = getFlowContentWithSubflows(sc.filePath);
@@ -1156,12 +1205,220 @@ describe('Orquestração da autenticação completa (Cenário 12) em duas etapas
   });
 });
 
+describe('Marco 05.4 — Orquestração de Cenários com Autenticação Completa e Logout (Cenários 13 e 14)', () => {
+  const dummyLogoutEnv = {
+    ...process.env,
+    TEST_CPF: '01234567890',
+    TEST_PASSWORD: '012345',
+    OTP_API_BASE_URL: 'https://api-homologacao.exemplo.com/signin-otp',
+  };
+
+  it('deve orquestrar as 4 etapas com sucesso para o cenário 13 (stage_a, otp_fetch, stage_b, scenario_execution)', async () => {
+    const capturedCommands: { yaml: string; args: string[] }[] = [];
+    const mockSpawn = (_cmd: string, args: readonly string[]) => {
+      const yamlArg = args.find((a) => a.endsWith('.yaml')) || '';
+      capturedCommands.push({ yaml: path.basename(yamlArg), args: [...args] });
+      return createMockChildProcess({ exitCode: 0, delayMs: 2 });
+    };
+
+    const mockFetch = createMockFetch('123456');
+    const sessionId = 'test_session_sc13_success';
+
+    const originalLog = console.log;
+    console.log = () => {};
+    try {
+      const result = await runScenario({
+        target: '13',
+        projectRoot,
+        sessionId,
+        env: dummyLogoutEnv,
+        spawnFn: mockSpawn as any,
+        fetchFn: mockFetch as any,
+      });
+
+      assert.strictEqual(result.scenario.id, '13');
+      assert.strictEqual(result.status, 'PASS');
+      assert.strictEqual(result.exitCode, 0);
+      assert.strictEqual(result.steps?.length, 4);
+
+      // Verificação das 4 etapas
+      assert.strictEqual(result.steps?.[0].name, 'stage_a');
+      assert.strictEqual(result.steps?.[0].status, 'PASSED');
+      assert.strictEqual(result.steps?.[1].name, 'otp_fetch');
+      assert.strictEqual(result.steps?.[1].status, 'PASSED');
+      assert.strictEqual(result.steps?.[2].name, 'stage_b');
+      assert.strictEqual(result.steps?.[2].status, 'PASSED');
+      assert.strictEqual(result.steps?.[3].name, 'scenario_execution');
+      assert.strictEqual(result.steps?.[3].status, 'PASSED');
+
+      // Relatórios isolados por etapa e cenário
+      assert.ok(result.stageAReportPath?.endsWith('report-13-stage-a.html'));
+      assert.ok(result.stageBReportPath?.endsWith('report-13-stage-b.html'));
+      assert.ok(result.reportPath.endsWith('report-13.html'));
+
+      // 3 comandos Maestro disparados: Etapa A (auth), Etapa B (submit OTP), e Cenário 13 (logout)
+      assert.strictEqual(capturedCommands.length, 3);
+      assert.strictEqual(capturedCommands[0].yaml, '12-validate-complete-login.yaml');
+      assert.strictEqual(capturedCommands[1].yaml, 'complete-login-stage-b.yaml');
+      assert.strictEqual(capturedCommands[2].yaml, '13-validate-successful-logout.yaml');
+
+      // Etapa B e execução do logout executam com CLEAR_STATE=false
+      assert.ok(capturedCommands[1].args.includes('CLEAR_STATE=false'));
+      assert.ok(capturedCommands[2].args.includes('CLEAR_STATE=false'));
+    } finally {
+      console.log = originalLog;
+    }
+  });
+
+  it('deve interromper o cenário 13 se a etapa A falhar (não chama API, etapa B nem scenario_execution)', async () => {
+    let callCount = 0;
+    const mockSpawn = () => {
+      callCount++;
+      return createMockChildProcess({ exitCode: 1, delayMs: 2 });
+    };
+
+    let fetchCalled = false;
+    const mockFetch = async () => {
+      fetchCalled = true;
+      return { ok: true, json: async () => ({ token: '123456' }) };
+    };
+
+    const originalLog = console.log;
+    console.log = () => {};
+    try {
+      const result = await runScenario({
+        target: '13',
+        projectRoot,
+        sessionId: 'test_session_sc13_stage_a_fail',
+        env: dummyLogoutEnv,
+        spawnFn: mockSpawn as any,
+        fetchFn: mockFetch as any,
+      });
+
+      assert.strictEqual(result.status, 'FAIL');
+      assert.strictEqual(result.exitCode, 1);
+      assert.strictEqual(callCount, 1);
+      assert.strictEqual(fetchCalled, false);
+      assert.strictEqual(result.steps?.length, 4);
+      assert.strictEqual(result.steps?.[0].status, 'FAILED');
+      assert.strictEqual(result.steps?.[1].status, 'NOT_RUN');
+      assert.strictEqual(result.steps?.[2].status, 'NOT_RUN');
+      assert.strictEqual(result.steps?.[3].status, 'NOT_RUN');
+    } finally {
+      console.log = originalLog;
+    }
+  });
+
+  it('deve interromper o cenário 13 se a consulta OTP via API falhar', async () => {
+    const mockSpawn = () => createMockChildProcess({ exitCode: 0, delayMs: 2 });
+    const mockFetch = async () => {
+      throw new Error('Falha de rede simulada');
+    };
+
+    const originalLog = console.log;
+    console.log = () => {};
+    try {
+      const result = await runScenario({
+        target: '13',
+        projectRoot,
+        sessionId: 'test_session_sc13_otp_fail',
+        env: dummyLogoutEnv,
+        spawnFn: mockSpawn as any,
+        fetchFn: mockFetch as any,
+      });
+
+      assert.strictEqual(result.status, 'FAIL');
+      assert.strictEqual(result.failureCategory, 'OTP_FETCH_FAILURE');
+      assert.strictEqual(result.steps?.length, 4);
+      assert.strictEqual(result.steps?.[0].status, 'PASSED');
+      assert.strictEqual(result.steps?.[1].status, 'FAILED');
+      assert.strictEqual(result.steps?.[2].status, 'NOT_RUN');
+      assert.strictEqual(result.steps?.[3].status, 'NOT_RUN');
+    } finally {
+      console.log = originalLog;
+    }
+  });
+
+  it('deve interromper o cenário 13 se a etapa B falhar', async () => {
+    let callCount = 0;
+    const mockSpawn = () => {
+      callCount++;
+      // Etapa A passa, Etapa B falha
+      return createMockChildProcess({ exitCode: callCount === 1 ? 0 : 1, delayMs: 2 });
+    };
+
+    const mockFetch = createMockFetch('123456');
+
+    const originalLog = console.log;
+    console.log = () => {};
+    try {
+      const result = await runScenario({
+        target: '13',
+        projectRoot,
+        sessionId: 'test_session_sc13_stage_b_fail',
+        env: dummyLogoutEnv,
+        spawnFn: mockSpawn as any,
+        fetchFn: mockFetch as any,
+      });
+
+      assert.strictEqual(result.status, 'FAIL');
+      assert.strictEqual(callCount, 2);
+      assert.strictEqual(result.steps?.length, 4);
+      assert.strictEqual(result.steps?.[0].status, 'PASSED');
+      assert.strictEqual(result.steps?.[1].status, 'PASSED');
+      assert.strictEqual(result.steps?.[2].status, 'FAILED');
+      assert.strictEqual(result.steps?.[3].status, 'NOT_RUN');
+    } finally {
+      console.log = originalLog;
+    }
+  });
+
+  it('deve registrar falha no scenario_execution se o fluxo funcional do cenário 14 falhar', async () => {
+    let callCount = 0;
+    const mockSpawn = () => {
+      callCount++;
+      // Etapa A passa (1), Etapa B passa (2), Fluxo funcional do 14 falha (3)
+      return createMockChildProcess({ exitCode: callCount === 3 ? 1 : 0, delayMs: 2 });
+    };
+
+    const mockFetch = createMockFetch('654321');
+
+    const originalLog = console.log;
+    console.log = () => {};
+    try {
+      const result = await runScenario({
+        target: '14',
+        projectRoot,
+        sessionId: 'test_session_sc14_func_fail',
+        env: dummyLogoutEnv,
+        spawnFn: mockSpawn as any,
+        fetchFn: mockFetch as any,
+      });
+
+      assert.strictEqual(result.scenario.id, '14');
+      assert.strictEqual(result.status, 'FAIL');
+      assert.strictEqual(result.exitCode, 1);
+      assert.strictEqual(callCount, 3);
+      assert.strictEqual(result.steps?.length, 4);
+      assert.strictEqual(result.steps?.[0].status, 'PASSED');
+      assert.strictEqual(result.steps?.[1].status, 'PASSED');
+      assert.strictEqual(result.steps?.[2].status, 'PASSED');
+      assert.strictEqual(result.steps?.[3].name, 'scenario_execution');
+      assert.strictEqual(result.steps?.[3].status, 'FAILED');
+      assert.strictEqual(result.failureCategory, 'MAESTRO_EXECUTION_FAILURE');
+      assert.ok(result.reportPath.endsWith('report-14.html'));
+    } finally {
+      console.log = originalLog;
+    }
+  });
+});
+
 describe('Marco 05.2 — Descoberta e Seleção de Cenários (all e tags)', () => {
-  it('deve descobrir e ordenar exatamente os 12 cenários funcionais existentes, excluindo subflows', () => {
+  it('deve descobrir e ordenar exatamente os 14 cenários funcionais existentes, excluindo subflows', () => {
     const scenarios = getAllScenarios(projectRoot);
-    assert.strictEqual(scenarios.length, 12);
+    assert.strictEqual(scenarios.length, 14);
     assert.strictEqual(scenarios[0].id, '01');
-    assert.strictEqual(scenarios[11].id, '12');
+    assert.strictEqual(scenarios[13].id, '14');
 
     // Verifica que IDs estão em ordem crescente estrita
     for (let i = 0; i < scenarios.length; i++) {
@@ -1173,7 +1430,7 @@ describe('Marco 05.2 — Descoberta e Seleção de Cenários (all e tags)', () =
 
   it('deve mapear todas as tags reais existentes nos arquivos YAML', () => {
     const { knownTags } = getKnownTags(projectRoot);
-    const expectedTags = ['authentication', 'cpf', 'e2e', 'negative', 'otp', 'password', 'positive', 'smoke'];
+    const expectedTags = ['authentication', 'cpf', 'e2e', 'logout', 'negative', 'otp', 'password', 'positive', 'requires-otp', 'smoke'];
     for (const tag of expectedTags) {
       assert.ok(knownTags.has(tag), `Tag esperada '${tag}' ausente nas tags mapeadas`);
     }
@@ -1186,15 +1443,27 @@ describe('Marco 05.2 — Descoberta e Seleção de Cenários (all e tags)', () =
     assert.strictEqual(scenarios[1].id, '08');
   });
 
-  it('deve selecionar todos os 12 cenários pela tag authentication', () => {
+  it('deve selecionar todos os 14 cenários pela tag authentication', () => {
     const scenarios = selectScenariosByTag('authentication', projectRoot);
-    assert.strictEqual(scenarios.length, 12);
+    assert.strictEqual(scenarios.length, 14);
   });
 
   it('deve selecionar cenários corretamente pela tag otp (09, 10, 11, 12)', () => {
     const scenarios = selectScenariosByTag('otp', projectRoot);
     assert.strictEqual(scenarios.length, 4);
     assert.deepStrictEqual(scenarios.map((s) => s.id), ['09', '10', '11', '12']);
+  });
+
+  it('deve selecionar cenários corretamente pela tag logout (13 e 14)', () => {
+    const scenarios = selectScenariosByTag('logout', projectRoot);
+    assert.strictEqual(scenarios.length, 2);
+    assert.deepStrictEqual(scenarios.map((s) => s.id), ['13', '14']);
+  });
+
+  it('deve selecionar cenários corretamente pela tag requires-otp (13 e 14)', () => {
+    const scenarios = selectScenariosByTag('requires-otp', projectRoot);
+    assert.strictEqual(scenarios.length, 2);
+    assert.deepStrictEqual(scenarios.map((s) => s.id), ['13', '14']);
   });
 
   it('deve rejeitar tags inexistentes (regression, auth, deep) com erro TAG_NOT_FOUND e listagem de tags válidas', () => {
@@ -1236,7 +1505,7 @@ describe('Marco 05.2 — Descoberta e Seleção de Cenários (all e tags)', () =
   it('deve resolver seleção completa com all', () => {
     const selection = resolveScenarioSelection({ target: 'all', projectRoot });
     assert.strictEqual(selection.scope, 'all');
-    assert.strictEqual(selection.scenarios.length, 12);
+    assert.strictEqual(selection.scenarios.length, 14);
   });
 
   it('deve rejeitar combinações incompatíveis entre alvo e tag', () => {
@@ -1312,7 +1581,7 @@ describe('Marco 05.2 — Orquestração de Suíte e Resiliência (runSuite)', ()
     OTP_API_BASE_URL: 'https://api.example.com/signin-otp',
   };
 
-  it('deve executar sequencialmente a suíte completa com 12 cenários e exit code 0', async () => {
+  it('deve executar sequencialmente a suíte completa com 14 cenários e exit code 0', async () => {
     const executedScenarios: string[] = [];
     const mockSpawn = (_cmd: string, args: readonly string[]) => {
       // Captura o cenário executado pelo argumento do arquivo .yaml
@@ -1341,22 +1610,22 @@ describe('Marco 05.2 — Orquestração de Suíte e Resiliência (runSuite)', ()
       assert.strictEqual(suiteResult.scope, 'all');
       assert.strictEqual(suiteResult.status, 'PASS');
       assert.strictEqual(suiteResult.exitCode, 0);
-      assert.strictEqual(suiteResult.results.length, 12);
+      assert.strictEqual(suiteResult.results.length, 14);
       assert.strictEqual(suiteResult.unexecutedScenarios.length, 0);
       assert.ok(suiteResult.durationMs >= 0);
 
       // Verificação de isolamento de relatórios: cada cenário tem seu próprio relatório
       const reportPaths = suiteResult.results.map((r) => r.reportPath);
       const uniqueReportPaths = new Set(reportPaths);
-      assert.strictEqual(uniqueReportPaths.size, 12, 'Relatórios HTML individuais não devem se sobrescrever');
+      assert.strictEqual(uniqueReportPaths.size, 14, 'Relatórios HTML individuais não devem se sobrescrever');
 
       // Verificação do contrato execution-summary.json gerado via validateExecutionSummary
       const summaryJsonContent = fs.readFileSync(suiteResult.executionSummaryPath, 'utf-8');
       const parsedSummary = JSON.parse(summaryJsonContent);
       const validated = validateExecutionSummary(parsedSummary);
       assert.strictEqual(validated.contractVersion, '1.0.0');
-      assert.strictEqual(validated.totals.total, 12);
-      assert.strictEqual(validated.totals.passed, 12);
+      assert.strictEqual(validated.totals.total, 14);
+      assert.strictEqual(validated.totals.passed, 14);
       assert.strictEqual(validated.totals.failed, 0);
       assert.strictEqual(validated.totals.errors, 0);
 
@@ -1401,6 +1670,9 @@ describe('Marco 05.2 — Orquestração de Suíte e Resiliência (runSuite)', ()
       assert.strictEqual(clearStateByScenario.get('12-validate-complete-login.yaml'), 'CLEAR_STATE=true');
       // Etapa B do 12 NUNCA executa ClearState
       assert.strictEqual(clearStateByScenario.get('complete-login-stage-b.yaml'), 'CLEAR_STATE=false');
+      // Execução dos cenários de logout NUNCA executa ClearState pós-login
+      assert.strictEqual(clearStateByScenario.get('13-validate-successful-logout.yaml'), 'CLEAR_STATE=false');
+      assert.strictEqual(clearStateByScenario.get('14-validate-logout-cancellation.yaml'), 'CLEAR_STATE=false');
     } finally {
       console.log = originalLog;
     }
@@ -1478,13 +1750,13 @@ describe('Marco 05.2 — Orquestração de Suíte e Resiliência (runSuite)', ()
         spawnFn: mockSpawn as any,
       });
 
-      // Cenário 01 passou; Cenário 02 falhou fatalmente; Cenários 03 a 12 foram cancelados
+      // Cenário 01 passou; Cenário 02 falhou fatalmente; Cenários 03 a 14 foram cancelados
       assert.strictEqual(suiteResult.results.length, 2);
       assert.strictEqual(suiteResult.results[0].status, 'PASS');
       assert.strictEqual(suiteResult.results[1].status, 'ERROR');
 
-      // 10 cenários não executados (03 a 12)
-      assert.strictEqual(suiteResult.unexecutedScenarios.length, 10);
+      // 12 cenários não executados (03 a 14)
+      assert.strictEqual(suiteResult.unexecutedScenarios.length, 12);
       assert.strictEqual(suiteResult.status, 'ERROR');
       assert.strictEqual(suiteResult.exitCode, 1);
 

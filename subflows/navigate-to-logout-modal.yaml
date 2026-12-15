@@ -1,0 +1,47 @@
+appId: com.brapp.work
+---
+# ==============================================================================
+# Subflow: Navegação compartilhada da Home autenticada até o modal de logout
+# Acessa o perfil via avatar, realiza scroll vertical até 'Sair', aciona o botão
+# e aguarda a apresentação do modal de confirmação de encerramento de sessão.
+# ==============================================================================
+
+# Passo 1: Inicialização dos seletores nos Page Objects caso ainda não carregados
+- runFlow:
+    when:
+      true: ${typeof output === 'undefined' || typeof output.home === 'undefined' || typeof output.profile === 'undefined'}
+    file: load-pages.yaml
+
+# Passo 2: Confirmação mandatória de permanência na Home autenticada
+- extendedWaitUntil:
+    visible:
+      id: ${output.home.authenticatedIndicator}
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.home.authenticatedIndicator}
+
+# Passo 3: Acesso ao perfil pelo avatar do cabeçalho da Home
+- tapOn:
+    id: ${output.home.profileHeaderAvatarButton}
+
+# Passo 4: Localização da opção Sair via scroll vertical condicional
+# Utiliza scrollUntilVisible nativo sem coordenadas fixas ou sleeps arbitrários
+- scrollUntilVisible:
+    element:
+      id: ${output.profile.logoutButton}
+    direction: DOWN
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.profile.logoutButton}
+
+# Passo 5: Acionamento da opção Sair para abertura do modal de confirmação
+- tapOn:
+    id: ${output.profile.logoutButton}
+
+# Passo 6: Espera condicional nativa pelo carregamento do modal de logout
+- extendedWaitUntil:
+    visible:
+      id: ${output.profile.logoutModalConfirmButton}
+    timeout: 10000
