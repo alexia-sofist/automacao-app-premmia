@@ -1,0 +1,50 @@
+appId: com.brapp.work
+tags:
+  - authentication
+  - logout
+  - requires-otp
+  - positive
+---
+# ==============================================================================
+# Cenário 13 — Validação de Logout Bem-Sucedido
+# Acessa o perfil a partir da Home autenticada, aciona Sair, valida o modal de
+# confirmação, confirma o logout e valida o retorno à tela deslogada inicial.
+# ==============================================================================
+
+# Passo 1: Inicialização dos seletores mapeados em JavaScript nos Page Objects
+- runFlow: ../../subflows/load-pages.yaml
+
+# Passo 2: Validação mandatória de pré-requisito: seletores da Home, Perfil e Onboarding
+- assertTrue: ${typeof output.home !== 'undefined' && output.home.authenticatedIndicator !== null && typeof output.profile !== 'undefined' && typeof output.onboarding !== 'undefined'}
+
+# Passo 3: Execução do subflow reutilizável de navegação da Home até o modal de logout
+- runFlow:
+    file: ../../subflows/navigate-to-logout-modal.yaml
+
+# Passo 4: Validação estrita dos elementos do modal de confirmação de logout
+# Valida título, mensagem e botões de ação com seletores comprovados por ID e texto
+- assertVisible: ${output.profile.logoutModalTitle}
+- assertVisible: ${output.profile.logoutModalMessage}
+- assertVisible:
+    id: ${output.profile.logoutModalBackButton}
+- assertVisible:
+    id: ${output.profile.logoutModalConfirmButton}
+
+# Passo 5: Confirmação do logout utilizando o ID específico do botão de confirmação
+- tapOn:
+    id: ${output.profile.logoutModalConfirmButton}
+
+# Passo 6: Aguardar e validar a tela deslogada com o botão 'Vamos começar'
+- extendedWaitUntil:
+    visible: ${output.onboarding.welcomeButton}
+    timeout: 20000
+
+- assertVisible: ${output.onboarding.welcomeButton}
+
+# Passo 7: Validação negativa estrita: confirmar ausência do modal e de elementos autenticados
+# Não utiliza clearState para comprovação legítima da transição funcional de logout
+- assertNotVisible:
+    id: ${output.profile.logoutModalConfirmButton}
+
+- assertNotVisible:
+    id: ${output.home.authenticatedIndicator}

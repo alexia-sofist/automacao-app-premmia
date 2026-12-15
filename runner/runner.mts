@@ -89,22 +89,44 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
   const sessionDir = options.sessionDir || path.resolve(projectRoot, 'artifacts', 'results', sessionId);
   fs.mkdirSync(sessionDir, { recursive: true });
 
-  // 4. Execução especializada para o Cenário 12 (Autenticação completa com OTP em duas etapas)
-  if (scenario.id === '12') {
-    const stageAReportPath = path.resolve(sessionDir, 'report-stage-a.html');
-    const stageBReportPath = path.resolve(sessionDir, 'report-stage-b.html');
-    const stageBFilePath = path.resolve(projectRoot, 'subflows', 'complete-login-stage-b.yaml');
+  // 4. Execução para cenários com autenticação completa via OTP (Cenário 12 e cenários com requires-otp)
+  const isScenario12 = scenario.id === '12';
+  const requiresOtp = isScenario12 || preflight.needsOtpApi === true;
 
+  if (requiresOtp) {
+    const stageAReportPath = path.resolve(
+      sessionDir,
+      isScenario12 ? 'report-stage-a.html' : `report-${scenario.id}-stage-a.html`
+    );
+    const stageBReportPath = path.resolve(
+      sessionDir,
+      isScenario12 ? 'report-stage-b.html' : `report-${scenario.id}-stage-b.html`
+    );
+    const scenarioReportPath = isScenario12
+      ? stageBReportPath
+      : (options.reportPath || path.resolve(sessionDir, `report-${scenario.id}.html`));
+
+    const stageAFilePath = path.resolve(projectRoot, 'tests', 'authentication', '12-validate-complete-login.yaml');
+    const stageAScenario: ScenarioInfo = isScenario12
+      ? scenario
+      : {
+          id: '12',
+          name: '12-validate-complete-login',
+          fileName: '12-validate-complete-login.yaml',
+          filePath: stageAFilePath,
+        };
+
+    const stageBFilePath = path.resolve(projectRoot, 'subflows', 'complete-login-stage-b.yaml');
     const stageBScenario: ScenarioInfo = {
       id: '12',
-      name: scenario.name,
+      name: isScenario12 ? scenario.name : 'complete-login-stage-b',
       fileName: 'complete-login-stage-b.yaml',
       filePath: stageBFilePath,
     };
 
     // Construção do comando da Etapa A: navegação, isolamento de estado e solicitação do SMS
     const stageACommand = buildMaestroCommand({
-      scenario,
+      scenario: stageAScenario,
       reportPath: stageAReportPath,
       sessionDir,
       extraArgs: preflight.extraArgs,
@@ -122,7 +144,7 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
     console.log(`Sessão: ${String(sessionId)}`);
     console.log('============================================================');
     console.log('');
-    console.log('Executando Cenário 12 — Etapa A: Navegação e solicitação SMS...');
+    console.log(`Executando Cenário ${scenario.id} — Etapa A: Navegação e solicitação SMS...`);
 
     const startTime = performance.now();
     let stageAExitCode = 1;
@@ -161,6 +183,12 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
             status: 'NOT_RUN',
             exitCode: null,
           },
+          ...(isScenario12 ? [] : [{
+            name: 'scenario_execution',
+            description: 'Execução do fluxo funcional do cenário',
+            status: 'NOT_RUN' as const,
+            exitCode: null,
+          }]),
         ],
       };
       safeWriteReports(errorResult, sessionDir, options.skipWriteReports);
@@ -172,11 +200,11 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
 
     const safeStageACode = typeof stageAExitCode === 'number' ? stageAExitCode : 1;
 
-    // Se Etapa A falhar, encerra imediatamente sem consultar a API ou executar Etapa B
+    // Se Etapa A falhar, encerra imediatamente sem consultar a API ou executar etapas posteriores
     if (safeStageACode !== 0) {
       const durationMs = Math.round(performance.now() - startTime);
       console.log('');
-      console.log('[FALHA] Cenário 12 — Etapa A falhou. Consulta de OTP e Etapa B canceladas.');
+      console.log(`[FALHA] Cenário ${scenario.id} — Etapa A falhou. Consulta de OTP e etapas posteriores canceladas.`);
       console.log('------------------------------------------------------------');
       console.log('Resultado: FAIL');
       console.log(`Duração: ${durationMs}ms`);
@@ -215,6 +243,12 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
             status: 'NOT_RUN',
             exitCode: null,
           },
+          ...(isScenario12 ? [] : [{
+            name: 'scenario_execution',
+            description: 'Execução do fluxo funcional do cenário',
+            status: 'NOT_RUN' as const,
+            exitCode: null,
+          }]),
         ],
       };
       safeWriteReports(result, sessionDir, options.skipWriteReports);
@@ -223,7 +257,7 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
 
     // Etapa A concluída com sucesso: consulta intermediária de OTP via API
     console.log('');
-    console.log('Executando Cenário 12 — Consulta intermediária de OTP via API...');
+    console.log(`Executando Cenário ${scenario.id} — Consulta intermediária de OTP via API...`);
 
     let otpCode: string;
     try {
@@ -250,7 +284,7 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
       }
 
       console.log('');
-      console.log(`[FALHA] Cenário 12 — Consulta de OTP via API falhou (categoria: ${failureCat}).`);
+      console.log(`[FALHA] Cenário ${scenario.id} — Consulta de OTP via API falhou (categoria: ${failureCat}).`);
       console.log('------------------------------------------------------------');
       console.log('Resultado: FAIL');
       console.log(`Duração: ${durationMs}ms`);
@@ -289,6 +323,12 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
             status: 'NOT_RUN',
             exitCode: null,
           },
+          ...(isScenario12 ? [] : [{
+            name: 'scenario_execution',
+            description: 'Execução do fluxo funcional do cenário',
+            status: 'NOT_RUN' as const,
+            exitCode: null,
+          }]),
         ],
       };
       safeWriteReports(result, sessionDir, options.skipWriteReports);
@@ -298,7 +338,7 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
     if (!otpCode || !/^\d{6}$/.test(otpCode)) {
       const durationMs = Math.round(performance.now() - startTime);
       console.log('');
-      console.log('[FALHA] Cenário 12 — Código OTP retornado pela API é inválido.');
+      console.log(`[FALHA] Cenário ${scenario.id} — Código OTP retornado pela API é inválido.`);
       console.log('------------------------------------------------------------');
       console.log('Resultado: FAIL');
       console.log(`Duração: ${durationMs}ms`);
@@ -337,6 +377,12 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
             status: 'NOT_RUN',
             exitCode: null,
           },
+          ...(isScenario12 ? [] : [{
+            name: 'scenario_execution',
+            description: 'Execução do fluxo funcional do cenário',
+            status: 'NOT_RUN' as const,
+            exitCode: null,
+          }]),
         ],
       };
       safeWriteReports(result, sessionDir, options.skipWriteReports);
@@ -357,7 +403,7 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
     });
 
     console.log('');
-    console.log('Executando Cenário 12 — Etapa B: Preenchimento do OTP e validação da Home...');
+    console.log(`Executando Cenário ${scenario.id} — Etapa B: Preenchimento do OTP e validação da Home...`);
 
     let stageBExitCode = 1;
     try {
@@ -395,6 +441,185 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
             exitCode: null,
             failureCategory: 'TECHNICAL_ERROR',
           },
+          ...(isScenario12 ? [] : [{
+            name: 'scenario_execution',
+            description: 'Execução do fluxo funcional do cenário',
+            status: 'NOT_RUN' as const,
+            exitCode: null,
+          }]),
+        ],
+      };
+      safeWriteReports(errorResult, sessionDir, options.skipWriteReports);
+      if (err && typeof err === 'object') {
+        (err as any).scenarioResult = errorResult;
+      }
+      throw err;
+    }
+
+    const safeStageBCode = typeof stageBExitCode === 'number' ? stageBExitCode : 1;
+
+    // Se Etapa B falhar no Cenário 12 ou em cenários subsequentes
+    if (safeStageBCode !== 0) {
+      const durationMs = Math.round(performance.now() - startTime);
+      console.log('');
+      console.log(`[FALHA] Cenário ${scenario.id} — Etapa B falhou.`);
+      console.log('------------------------------------------------------------');
+      console.log('Resultado: FAIL');
+      console.log(`Duração: ${durationMs}ms`);
+      console.log(`Exit code: ${safeStageBCode}`);
+      console.log(`Relatório Etapa A: ${String(stageAReportPath)}`);
+      console.log(`Relatório Etapa B: ${String(stageBReportPath)}`);
+      console.log('============================================================');
+      console.log('');
+
+      const result: RunScenarioResult = {
+        scenario,
+        sessionId,
+        reportPath: stageBReportPath,
+        stageAReportPath,
+        stageBReportPath,
+        sessionDir,
+        durationMs,
+        exitCode: safeStageBCode,
+        status: 'FAIL',
+        failureCategory: 'MAESTRO_EXECUTION_FAILURE',
+        steps: [
+          {
+            name: 'stage_a',
+            description: 'Etapa A — Navegação e solicitação SMS',
+            status: 'PASSED',
+            exitCode: 0,
+          },
+          {
+            name: 'otp_fetch',
+            description: 'Consulta intermediária de OTP via API',
+            status: 'PASSED',
+            exitCode: null,
+          },
+          {
+            name: 'stage_b',
+            description: 'Etapa B — Submissão OTP e validação da Home',
+            status: 'FAILED',
+            exitCode: safeStageBCode,
+            failureCategory: 'MAESTRO_EXECUTION_FAILURE',
+          },
+          ...(isScenario12 ? [] : [{
+            name: 'scenario_execution',
+            description: 'Execução do fluxo funcional do cenário',
+            status: 'NOT_RUN' as const,
+            exitCode: null,
+          }]),
+        ],
+      };
+      safeWriteReports(result, sessionDir, options.skipWriteReports);
+      return result;
+    }
+
+    // Para o Cenário 12, a conclusão com sucesso da Etapa B encerra o cenário
+    if (isScenario12) {
+      const durationMs = Math.round(performance.now() - startTime);
+      console.log('');
+      console.log('------------------------------------------------------------');
+      console.log('Resultado: PASS');
+      console.log(`Duração: ${durationMs}ms`);
+      console.log('Exit code: 0');
+      console.log(`Relatório Etapa A: ${String(stageAReportPath)}`);
+      console.log(`Relatório Etapa B: ${String(stageBReportPath)}`);
+      console.log('============================================================');
+      console.log('');
+
+      const result: RunScenarioResult = {
+        scenario,
+        sessionId,
+        reportPath: stageBReportPath,
+        stageAReportPath,
+        stageBReportPath,
+        sessionDir,
+        durationMs,
+        exitCode: 0,
+        status: 'PASS',
+        steps: [
+          {
+            name: 'stage_a',
+            description: 'Etapa A — Navegação e solicitação SMS',
+            status: 'PASSED',
+            exitCode: 0,
+          },
+          {
+            name: 'otp_fetch',
+            description: 'Consulta intermediária de OTP via API',
+            status: 'PASSED',
+            exitCode: null,
+          },
+          {
+            name: 'stage_b',
+            description: 'Etapa B — Submissão OTP e validação da Home',
+            status: 'PASSED',
+            exitCode: 0,
+          },
+        ],
+      };
+      safeWriteReports(result, sessionDir, options.skipWriteReports);
+      return result;
+    }
+
+    // Para cenários que dependem de autenticação completa prévia (ex.: Cenários 13 e 14),
+    // executa o fluxo funcional do cenário com a sessão já autenticada na Home sem clearState.
+    console.log('');
+    console.log(`Executando Cenário ${scenario.id} — Execução funcional: ${scenario.name}...`);
+
+    const scenarioCommand = buildMaestroCommand({
+      scenario,
+      reportPath: scenarioReportPath,
+      sessionDir,
+      extraArgs: ['-e', 'CLEAR_STATE=false'],
+      platform,
+      sourceEnv: env,
+      childEnv: {},
+    });
+
+    let scenarioExitCode = 1;
+    try {
+      scenarioExitCode = await executeMaestro(scenarioCommand, options.spawnFn);
+    } catch (err) {
+      const durationMs = Math.round(performance.now() - startTime);
+      const errorResult: RunScenarioResult = {
+        scenario,
+        sessionId,
+        reportPath: scenarioReportPath,
+        stageAReportPath,
+        stageBReportPath,
+        sessionDir,
+        durationMs,
+        exitCode: 1,
+        status: 'ERROR',
+        failureCategory: 'TECHNICAL_ERROR',
+        steps: [
+          {
+            name: 'stage_a',
+            description: 'Etapa A — Navegação e solicitação SMS',
+            status: 'PASSED',
+            exitCode: 0,
+          },
+          {
+            name: 'otp_fetch',
+            description: 'Consulta intermediária de OTP via API',
+            status: 'PASSED',
+            exitCode: null,
+          },
+          {
+            name: 'stage_b',
+            description: 'Etapa B — Submissão OTP e validação da Home',
+            status: 'PASSED',
+            exitCode: 0,
+          },
+          {
+            name: 'scenario_execution',
+            description: 'Execução do fluxo funcional do cenário',
+            status: 'FAILED',
+            exitCode: null,
+            failureCategory: 'TECHNICAL_ERROR',
+          },
         ],
       };
       safeWriteReports(errorResult, sessionDir, options.skipWriteReports);
@@ -405,29 +630,30 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
     }
 
     const durationMs = Math.round(performance.now() - startTime);
-    const safeStageBCode = typeof stageBExitCode === 'number' ? stageBExitCode : 1;
-    const isPassed = safeStageBCode === 0;
+    const safeScenarioCode = typeof scenarioExitCode === 'number' ? scenarioExitCode : 1;
+    const isPassed = safeScenarioCode === 0;
     const resultStatus: ScenarioExecutionStatus = isPassed ? 'PASS' : 'FAIL';
 
     console.log('');
     console.log('------------------------------------------------------------');
     console.log(`Resultado: ${resultStatus}`);
     console.log(`Duração: ${durationMs}ms`);
-    console.log(`Exit code: ${safeStageBCode}`);
+    console.log(`Exit code: ${safeScenarioCode}`);
     console.log(`Relatório Etapa A: ${String(stageAReportPath)}`);
     console.log(`Relatório Etapa B: ${String(stageBReportPath)}`);
+    console.log(`Relatório Cenário: ${String(scenarioReportPath)}`);
     console.log('============================================================');
     console.log('');
 
     const result: RunScenarioResult = {
       scenario,
       sessionId,
-      reportPath: stageBReportPath,
+      reportPath: scenarioReportPath,
       stageAReportPath,
       stageBReportPath,
       sessionDir,
       durationMs,
-      exitCode: safeStageBCode,
+      exitCode: safeScenarioCode,
       status: resultStatus,
       ...(isPassed ? {} : { failureCategory: 'MAESTRO_EXECUTION_FAILURE' as const }),
       steps: [
@@ -446,8 +672,14 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
         {
           name: 'stage_b',
           description: 'Etapa B — Submissão OTP e validação da Home',
+          status: 'PASSED',
+          exitCode: 0,
+        },
+        {
+          name: 'scenario_execution',
+          description: 'Execução do fluxo funcional do cenário',
           status: isPassed ? 'PASSED' : 'FAILED',
-          exitCode: safeStageBCode,
+          exitCode: safeScenarioCode,
           ...(isPassed ? {} : { failureCategory: 'MAESTRO_EXECUTION_FAILURE' as const }),
         },
       ],

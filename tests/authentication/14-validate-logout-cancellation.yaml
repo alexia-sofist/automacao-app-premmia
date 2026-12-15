@@ -1,0 +1,51 @@
+appId: com.brapp.work
+tags:
+  - authentication
+  - logout
+  - requires-otp
+  - positive
+---
+# ==============================================================================
+# Cenário 14 — Validação de Cancelamento de Logout
+# Acessa o perfil a partir da Home autenticada, aciona Sair, valida o modal de
+# confirmação, aciona Voltar e valida a permanência na tela de perfil autenticada.
+# ==============================================================================
+
+# Passo 1: Inicialização dos seletores mapeados em JavaScript nos Page Objects
+- runFlow: ../../subflows/load-pages.yaml
+
+# Passo 2: Validação mandatória de pré-requisito: seletores da Home, Perfil e Onboarding
+- assertTrue: ${typeof output.home !== 'undefined' && output.home.authenticatedIndicator !== null && typeof output.profile !== 'undefined' && typeof output.onboarding !== 'undefined'}
+
+# Passo 3: Execução do subflow compartilhado de navegação da Home até o modal de logout
+- runFlow:
+    file: ../../subflows/navigate-to-logout-modal.yaml
+
+# Passo 4: Validação estrita dos elementos do modal de confirmação de logout
+- assertVisible: ${output.profile.logoutModalTitle}
+- assertVisible: ${output.profile.logoutModalMessage}
+- assertVisible:
+    id: ${output.profile.logoutModalBackButton}
+- assertVisible:
+    id: ${output.profile.logoutModalConfirmButton}
+
+# Passo 5: Acionamento do botão 'Voltar' utilizando o ID específico
+- tapOn:
+    id: ${output.profile.logoutModalBackButton}
+
+# Passo 6: Confirmação condicional do fechamento do modal de logout
+- extendedWaitUntil:
+    notVisible:
+      id: ${output.profile.logoutModalConfirmButton}
+    timeout: 10000
+
+- assertNotVisible:
+    id: ${output.profile.logoutModalConfirmButton}
+
+# Passo 7: Confirmação da permanência no perfil autenticado utilizando elementos funcionais conhecidos
+- assertVisible:
+    id: ${output.profile.logoutButton}
+
+# Passo 8: Validação negativa estrita: confirmar que a tela deslogada não foi apresentada
+# Não utiliza apenas a ausência do modal como critério de sucesso
+- assertNotVisible: ${output.onboarding.welcomeButton}

@@ -71,12 +71,14 @@ export function runPreflight(
   if (/(?<!MAESTRO_)TEST_PASSWORD\b/.test(combinedContent)) legacyRequirements.push('TEST_PASSWORD');
   if (/(?<!MAESTRO_)INVALID_SMS_CODE\b/.test(combinedContent)) legacyRequirements.push('INVALID_SMS_CODE');
 
-  // Para o cenário 12, verificar também preventivamente o subflow da Etapa B
+  // Identifica se o cenário requer fluxo completo de autenticação com OTP (Cenário 12 ou tag requires-otp)
   const isScenario12 =
     /^12[-_]/.test(path.basename(scenarioFilePath)) ||
     path.basename(scenarioFilePath) === '12-validate-complete-login.yaml';
+  const hasRequiresOtpTag = /(?:^|\r?\n)\s*-\s*requires-otp\b/.test(combinedContent);
+  const requiresOtp = isScenario12 || hasRequiresOtpTag;
 
-  if (isScenario12) {
+  if (requiresOtp) {
     const stageBPath = path.resolve(path.dirname(scenarioFilePath), '../../subflows/complete-login-stage-b.yaml');
     if (fs.existsSync(stageBPath)) {
       const stageBContent = getFlowContentWithSubflows(stageBPath);
@@ -99,10 +101,10 @@ export function runPreflight(
     );
   }
 
-  const needsCpf = combinedContent.includes('MAESTRO_TEST_CPF') || isScenario12;
-  const needsPassword = combinedContent.includes('MAESTRO_TEST_PASSWORD') || isScenario12;
+  const needsCpf = combinedContent.includes('MAESTRO_TEST_CPF') || requiresOtp;
+  const needsPassword = combinedContent.includes('MAESTRO_TEST_PASSWORD') || requiresOtp;
   const needsInvalidSmsCode = combinedContent.includes('MAESTRO_INVALID_SMS_CODE');
-  const needsOtpApi = isScenario12;
+  const needsOtpApi = requiresOtp;
 
   const childEnv: Record<string, string> = {};
 

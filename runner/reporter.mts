@@ -35,6 +35,8 @@ export const CONTROLLED_SCENARIOS: Record<string, string> = {
   '10': '10-validate-sms-confirmation-code-input',
   '11': '11-validate-invalid-sms-code',
   '12': '12-validate-complete-login',
+  '13': '13-validate-successful-logout',
+  '14': '14-validate-logout-cancellation',
 };
 
 /**
@@ -52,6 +54,10 @@ export const CONTROLLED_STEPS: Record<string, { name: string; description: strin
   stage_b: {
     name: 'stage_b',
     description: 'Etapa B — Submissão OTP e validação da Home',
+  },
+  scenario_execution: {
+    name: 'scenario_execution',
+    description: 'Execução do fluxo funcional do cenário',
   },
 };
 

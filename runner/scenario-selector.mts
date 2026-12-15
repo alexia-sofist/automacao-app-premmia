@@ -17,12 +17,13 @@ export class ScenarioSelectionError extends Error {
 }
 
 /**
- * Valida o identificador de cenário recebido pela CLI, normalizando IDs de 01 a 12 ou 'all'.
+ * Valida o identificador de cenário recebido pela CLI, normalizando IDs de 01 a 14 ou 'all'.
+ * Suporta determinação dinâmica do limite superior através de cenários descobertos.
  */
-export function validateScenarioTarget(targetInput?: string): string {
+export function validateScenarioTarget(targetInput?: string, maxId: number = 14): string {
   if (!targetInput || typeof targetInput !== 'string' || targetInput.trim() === '') {
     throw new ScenarioSelectionError(
-      "[ERRO] Nenhum identificador de cenario informado. Informe um ID de 01 a 12 (ex: '02' ou '12') ou 'all'.",
+      `[ERRO] Nenhum identificador de cenario informado. Informe um ID de 01 a ${String(maxId).padStart(2, '0')} (ex: '02' ou '12') ou 'all'.`,
       'TARGET_MISSING'
     );
   }
@@ -48,25 +49,25 @@ export function validateScenarioTarget(targetInput?: string): string {
     );
   }
 
-  // 3. Normalização de identificador numérico (ex: "2" -> "02", "12" -> "12", "012" -> "12")
+  // 3. Normalização de identificador numérico (ex: "2" -> "02", "12" -> "12", "014" -> "14")
   if (/^\d+$/.test(raw)) {
     const num = parseInt(raw, 10);
-    if (num < 1 || num > 12) {
+    if (num < 1 || num > maxId) {
       throw new ScenarioSelectionError(
-        `[ERRO] Cenario '${raw}' fora da faixa permitida. Nesta etapa sao aceitos apenas cenarios de 01 a 12.`,
+        `[ERRO] Cenario '${raw}' fora da faixa permitida. Nesta etapa sao aceitos apenas cenarios de 01 a ${String(maxId).padStart(2, '0')}.`,
         'OUT_OF_RANGE'
       );
     }
     return String(num).padStart(2, '0');
   }
 
-  // 4. Identificador prefixado numericamente por nome de arquivo (ex: "12-validate-complete-login")
+  // 4. Identificador prefixado numericamente por nome de arquivo (ex: "13-validate-successful-logout")
   const match = raw.match(/^0*(\d{1,2})([-_].*)?$/);
   if (match) {
     const num = parseInt(match[1], 10);
-    if (num < 1 || num > 12) {
+    if (num < 1 || num > maxId) {
       throw new ScenarioSelectionError(
-        `[ERRO] Cenario '${raw}' fora da faixa permitida. Nesta etapa sao aceitos apenas cenarios de 01 a 12.`,
+        `[ERRO] Cenario '${raw}' fora da faixa permitida. Nesta etapa sao aceitos apenas cenarios de 01 a ${String(maxId).padStart(2, '0')}.`,
         'OUT_OF_RANGE'
       );
     }
@@ -74,7 +75,7 @@ export function validateScenarioTarget(targetInput?: string): string {
   }
 
   throw new ScenarioSelectionError(
-    `[ERRO] Cenario '${raw}' fora da faixa permitida. Nesta etapa sao aceitos apenas cenarios de 01 a 12 ou 'all'.`,
+    `[ERRO] Cenario '${raw}' fora da faixa permitida. Nesta etapa sao aceitos apenas cenarios de 01 a ${String(maxId).padStart(2, '0')} ou 'all'.`,
     'OUT_OF_RANGE'
   );
 }
@@ -332,7 +333,9 @@ export function resolveScenarioSelection(options: {
       };
     }
 
-    const id = validateScenarioTarget(raw);
+    const allScenarios = getAllScenarios(projectRoot);
+    const maxDiscovered = allScenarios.length > 0 ? Math.max(...allScenarios.map((s) => parseInt(s.id, 10))) : 14;
+    const id = validateScenarioTarget(raw, Math.max(maxDiscovered, 14));
     const scenario = findScenarioFile(id, projectRoot);
     return {
       scope: 'single',
@@ -342,7 +345,7 @@ export function resolveScenarioSelection(options: {
 
   // 3. Alvo ausente
   throw new ScenarioSelectionError(
-    "[ERRO] Nenhum alvo informado. Informe um ID de 01 a 12, 'all' ou a opcao --tag <nome>.",
+    "[ERRO] Nenhum alvo informado. Informe um ID de 01 a 14, 'all' ou a opcao --tag <nome>.",
     'TARGET_MISSING'
   );
 }

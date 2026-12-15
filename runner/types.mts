@@ -57,7 +57,7 @@ export type ControlledFailureCategory =
   | 'TECHNICAL_ERROR';
 
 export interface ScenarioStepResult {
-  name: 'stage_a' | 'otp_fetch' | 'stage_b' | string;
+  name: 'stage_a' | 'otp_fetch' | 'stage_b' | 'scenario_execution' | string;
   description: string;
   status: StepStatus;
   exitCode?: number | null;
