@@ -17,7 +17,7 @@ async function main() {
   const rawArgs = process.argv.slice(2);
 
   try {
-    const { target, tag, ids, clearState, reuseSession } = parseCliArgs(rawArgs);
+    const { target, tag, ids, clearState, reuseSession, resume } = parseCliArgs(rawArgs);
 
     const result = await runSuite({
       target,
@@ -25,6 +25,7 @@ async function main() {
       ids,
       clearState,
       reuseSession,
+      resume,
       projectRoot,
     });
 

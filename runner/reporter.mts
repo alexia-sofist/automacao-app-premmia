@@ -16,6 +16,7 @@ import type {
   SuiteSummaryJson,
   ScenarioInfo,
   SessionOrigin,
+  ExecutionMode,
 } from './types.mts';
 
 export const CONTRACT_VERSION = '1.0.0';
@@ -119,6 +120,9 @@ export interface ScenarioSummary {
   exitCode: number | null;
   failureCategory?: ControlledFailureCategory;
   sessionOrigin?: SessionOrigin;
+  executionMode?: ExecutionMode;
+  resumeRequestedState?: string;
+  resumeState?: string;
   steps?: ScenarioStepSummary[];
 }
 
@@ -305,6 +309,9 @@ export function generateExecutionSummaryJson(results: RunScenarioResult[]): Exec
       durationMs: typeof result.durationMs === 'number' ? result.durationMs : null,
       exitCode: typeof result.exitCode === 'number' ? result.exitCode : null,
       ...(result.sessionOrigin ? { sessionOrigin: result.sessionOrigin } : {}),
+      ...(result.executionMode ? { executionMode: result.executionMode } : {}),
+      ...(result.resumeRequestedState ? { resumeRequestedState: result.resumeRequestedState } : {}),
+      ...(result.resumeState ? { resumeState: result.resumeState } : {}),
     };
 
     const validCategory = validateFailureCategory(result.failureCategory);
@@ -365,7 +372,8 @@ export function generateJunitXml(results: RunScenarioResult[]): string {
 
   for (const sc of summary.scenarios) {
     const scTime = sc.durationMs !== null ? (sc.durationMs / 1000).toFixed(3) : '0.000';
-    const escapedName = escapeXml(sc.name);
+    const displayName = sc.executionMode === 'resume' ? `${sc.name} [resume]` : sc.name;
+    const escapedName = escapeXml(displayName);
     const escapedClassname = 'authentication';
 
     if (sc.status === 'PASS') {
@@ -427,6 +435,7 @@ export function writeSuiteSummary(options: {
   scope: ExecutionScope;
   tag?: string;
   ids?: string;
+  resume?: boolean;
   selectedScenarios: ScenarioInfo[];
   results: RunScenarioResult[];
   unexecutedScenarios: UnexecutedScenario[];
@@ -444,6 +453,7 @@ export function writeSuiteSummary(options: {
     scope: options.scope,
     ...(options.tag ? { tag: options.tag } : {}),
     ...(options.ids ? { ids: options.ids } : {}),
+    ...(options.resume ? { resume: options.resume } : {}),
     selectedScenarios: options.selectedScenarios.map((s) => ({ id: s.id, name: s.name })),
     totals: summaryJson.totals,
     scenarios: summaryJson.scenarios,

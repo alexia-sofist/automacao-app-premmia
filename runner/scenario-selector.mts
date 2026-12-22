@@ -5,7 +5,7 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import type { ScenarioInfo, ExecutionScope } from './types.mts';
+import type { ScenarioInfo, ExecutionScope, ResumeContract } from './types.mts';
 
 export class ScenarioSelectionError extends Error {
   code: string;
@@ -14,6 +14,36 @@ export class ScenarioSelectionError extends Error {
     this.name = 'ScenarioSelectionError';
     this.code = code;
   }
+}
+
+/**
+ * Registro explícito e reutilizável de contratos de retomada (--resume) suportados.
+ * Mapeia os cenários elegíveis, o estado inicial esperado, a descrição e o subflow de validação.
+ */
+export const RESUME_CONTRACTS: Record<string, ResumeContract> = {
+  '22': {
+    scenarioId: '22',
+    targetState: 'MANUAL_PRODUCTS_SELECTION',
+    description: 'Seleção de produtos da jornada manual',
+    validationSubflow: 'subflows/validate-manual-products-ready.yaml',
+    envVarName: 'RESUME_AT_PRODUCTS',
+  },
+};
+
+/**
+ * Obtém o contrato de retomada para um cenário com base em seu ID normalizado.
+ */
+export function getResumeContract(scenarioId: string): ResumeContract | undefined {
+  const normalized = String(scenarioId).padStart(2, '0');
+  return Object.hasOwn(RESUME_CONTRACTS, normalized) ? RESUME_CONTRACTS[normalized] : undefined;
+}
+
+/**
+ * Determina se um cenário é elegível à retomada a partir de uma tela intermediária.
+ * Baseia-se estritamente no contrato explícito cadastrado, sem inferência automática por ID ou tag.
+ */
+export function isScenarioEligibleForResume(scenarioId: string): boolean {
+  return getResumeContract(scenarioId) !== undefined;
 }
 
 /**
@@ -463,9 +493,11 @@ export function parseCliArgs(args: string[]): {
   ids?: string;
   clearState: boolean;
   reuseSession: boolean;
+  resume: boolean;
 } {
   let clearState = false;
   let reuseSession = false;
+  let resume = false;
   let tag: string | undefined;
   let ids: string | undefined;
   const positionalArgs: string[] = [];
@@ -480,6 +512,11 @@ export function parseCliArgs(args: string[]): {
 
     if (arg === '--reuse-session' || arg === '-reuse-session' || arg === '-ReuseSession') {
       reuseSession = true;
+      continue;
+    }
+
+    if (arg === '--resume' || arg === '-resume' || arg === '-Resume') {
+      resume = true;
       continue;
     }
 
@@ -589,7 +626,31 @@ export function parseCliArgs(args: string[]): {
     );
   }
 
+  if (resume && !reuseSession) {
+    throw new ScenarioSelectionError(
+      '[ERRO] A opcao --resume requer explicitamente a opcao --reuse-session.',
+      'INCOMPATIBLE_OPTIONS'
+    );
+  }
+
+  if (resume && clearState) {
+    throw new ScenarioSelectionError(
+      '[ERRO] Combinacao incompativel: a opcao --resume nao pode ser utilizada juntamente com --clear-state.',
+      'INCOMPATIBLE_OPTIONS'
+    );
+  }
+
+  if (
+    resume &&
+    (ids !== undefined || tag !== undefined || positionalArgs[0]?.toLowerCase() === 'all')
+  ) {
+    throw new ScenarioSelectionError(
+      "[ERRO] A opcao --resume e compativel apenas com a execucao de um cenario individual elegivel (incompativel com --ids, --tag e 'all').",
+      'INCOMPATIBLE_OPTIONS'
+    );
+  }
+
   const target = positionalArgs[0];
 
-  return { target, tag, ids, clearState, reuseSession };
+  return { target, tag, ids, clearState, reuseSession, resume };
 }

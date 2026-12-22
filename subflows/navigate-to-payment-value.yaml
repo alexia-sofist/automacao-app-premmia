@@ -12,8 +12,19 @@ appId: com.brapp.work
       true: ${typeof output === 'undefined' || typeof output.payment === 'undefined'}
     file: load-pages.yaml
 
-# Passo 2: Navegação da Home até a seleção de produtos (com captura do nome do posto)
+# Passo 2: Preparação da seleção de produtos
+# No modo de retomada autorizado explicitamente pelo Runner, valida a prontidão da tela de produtos diretamente.
+# No modo convencional (padrão seguro), preserva integralmente a navegação da Home até os produtos.
 - runFlow:
+    when:
+      true: ${typeof RESUME_AT_PRODUCTS !== 'undefined' && RESUME_AT_PRODUCTS === 'true'}
+    file: validate-manual-products-ready.yaml
+    env:
+      RESUME_AT_PRODUCTS: 'true'
+
+- runFlow:
+    when:
+      true: ${typeof RESUME_AT_PRODUCTS === 'undefined' || RESUME_AT_PRODUCTS !== 'true'}
     file: navigate-to-payment-products.yaml
 
 # Passo 3: Seleção dinâmica do primeiro produto disponível (independente de catálogo fixo) e captura do nome

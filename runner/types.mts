@@ -37,6 +37,18 @@ export type SessionStatus = 'AUTHENTICATED' | 'LOGGED_OUT' | 'UNKNOWN';
 
 export type SessionOrigin = 'RUNNER_AUTHENTICATED' | 'OPERATOR_CONFIRMED';
 
+export type ExecutionMode = 'full' | 'resume';
+
+export type ResumeTargetState = 'MANUAL_PRODUCTS_SELECTION';
+
+export interface ResumeContract {
+  scenarioId: string;
+  targetState: ResumeTargetState;
+  description: string;
+  validationSubflow: string;
+  envVarName: string;
+}
+
 export interface SessionState {
   status: SessionStatus;
   authenticatedCpf?: string;
@@ -50,6 +62,7 @@ export interface RunScenarioOptions {
   scenario?: ScenarioInfo;
   clearState?: boolean;
   reuseSession?: boolean;
+  resume?: boolean;
   projectRoot?: string;
   sessionId?: string;
   sessionDir?: string;
@@ -101,6 +114,9 @@ export interface RunScenarioResult {
   steps?: ScenarioStepResult[];
   failureCategory?: ControlledFailureCategory;
   sessionOrigin?: SessionOrigin;
+  executionMode?: ExecutionMode;
+  resumeRequestedState?: string;
+  resumeState?: string;
 }
 
 export type ExecutionScope = 'single' | 'all' | 'tag' | 'ids';
@@ -117,6 +133,7 @@ export interface RunSuiteOptions {
   ids?: string;
   clearState?: boolean;
   reuseSession?: boolean;
+  resume?: boolean;
   projectRoot?: string;
   sessionId?: string;
   spawnFn?: SpawnFunction;
@@ -133,6 +150,7 @@ export interface RunSuiteResult {
   scope: ExecutionScope;
   tag?: string;
   ids?: string;
+  resume?: boolean;
   selectedScenarios: ScenarioInfo[];
   results: RunScenarioResult[];
   unexecutedScenarios: UnexecutedScenario[];
@@ -150,6 +168,7 @@ export interface SuiteSummaryJson {
   scope: ExecutionScope;
   tag?: string;
   ids?: string;
+  resume?: boolean;
   selectedScenarios: Array<{ id: string; name: string }>;
   totals: {
     total: number;
@@ -166,6 +185,10 @@ export interface SuiteSummaryJson {
     durationMs: number | null;
     exitCode: number | null;
     failureCategory?: ControlledFailureCategory;
+    sessionOrigin?: SessionOrigin;
+    executionMode?: ExecutionMode;
+    resumeRequestedState?: string;
+    resumeState?: string;
   }>;
   unexecutedScenarios: UnexecutedScenario[];
   overallStatus: ScenarioExecutionStatus;

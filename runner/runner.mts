@@ -12,6 +12,9 @@ import {
   getAllScenarios,
   ScenarioSelectionError,
   isScenarioEligibleForSessionReuse,
+  isScenarioEligibleForResume,
+  getResumeContract,
+  RESUME_CONTRACTS,
 } from './scenario-selector.mts';
 import { runPreflight, PreflightError } from './preflight.mts';
 import { buildMaestroCommand, executeMaestro, MaestroExecutionError } from './maestro-process.mts';
@@ -30,7 +33,12 @@ import type {
   SessionOrigin,
 } from './types.mts';
 
-export { isScenarioEligibleForSessionReuse } from './scenario-selector.mts';
+export {
+  isScenarioEligibleForSessionReuse,
+  isScenarioEligibleForResume,
+  getResumeContract,
+  RESUME_CONTRACTS,
+} from './scenario-selector.mts';
 
 /**
  * Gera o identificador único de sessão no formato yyyy-MM-dd_HHmmss_fff.
@@ -110,6 +118,28 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
     );
   }
 
+  // Validação antecipada da opção --resume
+  if (options.resume) {
+    if (!options.reuseSession) {
+      throw new ScenarioSelectionError(
+        '[ERRO] A opcao --resume requer explicitamente a opcao --reuse-session.',
+        'INCOMPATIBLE_OPTIONS'
+      );
+    }
+    if (options.clearState) {
+      throw new ScenarioSelectionError(
+        '[ERRO] Combinacao incompativel: a opcao --resume nao pode ser utilizada juntamente com --clear-state.',
+        'INCOMPATIBLE_OPTIONS'
+      );
+    }
+    if (!isScenarioEligibleForResume(scenario.id)) {
+      throw new ScenarioSelectionError(
+        `[ERRO] Cenario '${scenario.id}' (${scenario.name}) nao e elegivel para retomada (--resume). Apenas cenarios com contrato de retomada cadastrado sao suportados.`,
+        'INELIGIBLE_FOR_RESUME'
+      );
+    }
+  }
+
   // 2. Preflight e resolução de variáveis não sensíveis
   const preflight = runPreflight(scenario.filePath, env, options.clearState || false);
 
@@ -160,10 +190,211 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
     // Gerenciamento e reutilização de sessão autenticada para cenários pós-login (13 a 32)
     if (isPostLogin && !options.clearState) {
       let homeAlreadyEstablished = false;
+      let resumePreconditionSatisfied = false;
+      let resumeStateProven: string | undefined = undefined;
+      let resumeRequestedState: string | undefined = undefined;
+      const isResumeMode = Boolean(options.resume);
+      const resumeContract = isResumeMode ? getResumeContract(scenario.id) : undefined;
+      if (resumeContract) {
+        resumeRequestedState = resumeContract.targetState;
+      }
       const startTime = performance.now();
+
+      // 0. Modo de Retomada Controlada (--resume) a partir de tela intermediária cadastrada
+      if (isResumeMode && resumeContract) {
+        // Se a confiança na sessão já foi perdida anteriormente
+        if (sessionState.trustLost) {
+          const durationMs = 0;
+          console.log('');
+          console.log('============================================================');
+          console.log(`Cenário: ${String(scenario.name)} (Modo Retomada)`);
+          console.log(`Sessão: ${String(sessionId)}`);
+          console.log('============================================================');
+          console.log('');
+          console.log(`[FALHA DE PRÉ-CONDIÇÃO] Cenário ${scenario.id} — A confiança na sessão foi perdida em etapa anterior.`);
+          console.log('Interrompendo execução de retomada para evitar falhas em cascata.');
+          console.log('------------------------------------------------------------');
+          console.log('Resultado: FAIL');
+          console.log('Exit code: 1');
+          console.log('Categoria: TECHNICAL_ERROR');
+          console.log('============================================================');
+          console.log('');
+
+          const result: RunScenarioResult = {
+            scenario,
+            sessionId,
+            reportPath: scenarioReportPath,
+            sessionDir,
+            durationMs,
+            exitCode: 1,
+            status: 'FAIL',
+            failureCategory: 'TECHNICAL_ERROR',
+            sessionOrigin: 'OPERATOR_CONFIRMED',
+            executionMode: 'resume',
+            resumeRequestedState: resumeContract.targetState,
+            steps: [
+              {
+                name: 'precondition_check',
+                description: `Verificação de pré-condição do estado inicial (${resumeContract.description})`,
+                status: 'FAILED',
+                exitCode: 1,
+                failureCategory: 'TECHNICAL_ERROR',
+              },
+              {
+                name: 'scenario_execution',
+                description: 'Execução do fluxo funcional do cenário',
+                status: 'NOT_RUN',
+                exitCode: null,
+              },
+            ],
+          };
+          safeWriteReports(result, sessionDir, options.skipWriteReports);
+          return result;
+        }
+
+        // Executa a verificação inicial de pré-condições da tela de retomada (uma única vez, sem navegação destrutiva)
+        console.log('');
+        console.log('============================================================');
+        console.log(`Cenário: ${String(scenario.name)}`);
+        console.log(`Sessão: ${String(sessionId)}`);
+        console.log(`Modo:   Retomada controlada (${resumeContract.description})`);
+        console.log('============================================================');
+        console.log('');
+        console.log(`[RETOMADA CONTROLADA] Sessão confirmada pela responsável pela execução.`);
+        console.log(`Validando tela de produtos da jornada manual como estado inicial (execução única)...`);
+
+        const preconditionCommand = buildMaestroCommand({
+          scenario: {
+            id: 'validate-products-ready',
+            name: 'validate-manual-products-ready',
+            fileName: path.basename(resumeContract.validationSubflow),
+            filePath: path.resolve(projectRoot, resumeContract.validationSubflow),
+          },
+          reportPath: path.resolve(sessionDir, `report-${scenario.id}-precondition-products.html`),
+          sessionDir,
+          extraArgs: ['-e', 'CLEAR_STATE=false', '-e', 'RESUME_AT_PRODUCTS=true'],
+          platform,
+          sourceEnv: env,
+          childEnv: {},
+        });
+
+        let preconditionExitCode = 1;
+        try {
+          preconditionExitCode = await executeMaestro(preconditionCommand, options.spawnFn);
+        } catch (err) {
+          // Exceção de infraestrutura: preserva classificação e NUNCA faz fallback de autenticação
+          const durationMs = Math.round(performance.now() - startTime);
+          sessionState.status = 'UNKNOWN';
+          sessionState.provenByRunner = false;
+          sessionState.authenticatedCpf = undefined;
+          sessionState.origin = undefined;
+          sessionState.trustLost = true;
+
+          const errorResult: RunScenarioResult = {
+            scenario,
+            sessionId,
+            reportPath: scenarioReportPath,
+            sessionDir,
+            durationMs,
+            exitCode: 1,
+            status: 'ERROR',
+            failureCategory: 'TECHNICAL_ERROR',
+            sessionOrigin: 'OPERATOR_CONFIRMED',
+            executionMode: 'resume',
+            resumeRequestedState: resumeContract.targetState,
+            steps: [
+              {
+                name: 'precondition_check',
+                description: `Verificação de pré-condição do estado inicial (${resumeContract.description})`,
+                status: 'FAILED',
+                exitCode: null,
+                failureCategory: 'TECHNICAL_ERROR',
+              },
+              {
+                name: 'scenario_execution',
+                description: 'Execução do fluxo funcional do cenário',
+                status: 'NOT_RUN',
+                exitCode: null,
+              },
+            ],
+          };
+          safeWriteReports(errorResult, sessionDir, options.skipWriteReports);
+          if (err && typeof err === 'object') {
+            (err as any).scenarioResult = errorResult;
+          }
+          throw err;
+        }
+
+        if (preconditionExitCode !== 0) {
+          // Pré-condição não atendida: encerra sem fallback destrutivo
+          const durationMs = Math.round(performance.now() - startTime);
+          console.log('');
+          console.log(`[FALHA DE PRÉ-CONDIÇÃO] Cenário ${scenario.id} — Estado inicial de seleção de produtos não comprovado.`);
+          console.log('O aplicativo não se encontra na tela esperada, estabelecimento divergente ou produto já selecionado.');
+          console.log('Não é realizado fallback automático para a Home nem autenticação.');
+          console.log('------------------------------------------------------------');
+          console.log('Resultado: FAIL');
+          console.log(`Duração: ${durationMs}ms`);
+          console.log('Exit code: 1');
+          console.log('Categoria: TECHNICAL_ERROR');
+          console.log('============================================================');
+          console.log('');
+
+          sessionState.status = 'UNKNOWN';
+          sessionState.provenByRunner = false;
+          sessionState.authenticatedCpf = undefined;
+          sessionState.origin = undefined;
+          sessionState.trustLost = true;
+
+          const result: RunScenarioResult = {
+            scenario,
+            sessionId,
+            reportPath: scenarioReportPath,
+            sessionDir,
+            durationMs,
+            exitCode: 1,
+            status: 'FAIL',
+            failureCategory: 'TECHNICAL_ERROR',
+            sessionOrigin: 'OPERATOR_CONFIRMED',
+            executionMode: 'resume',
+            resumeRequestedState: resumeContract.targetState,
+            steps: [
+              {
+                name: 'precondition_check',
+                description: `Verificação de pré-condição do estado inicial (${resumeContract.description})`,
+                status: 'FAILED',
+                exitCode: 1,
+                failureCategory: 'TECHNICAL_ERROR',
+              },
+              {
+                name: 'scenario_execution',
+                description: 'Execução do fluxo funcional do cenário',
+                status: 'NOT_RUN',
+                exitCode: null,
+              },
+            ],
+          };
+          safeWriteReports(result, sessionDir, options.skipWriteReports);
+          return result;
+        }
+
+        // Pré-condição atendida: tela de produtos validada!
+        // A sessão é confirmada pelo operador (OPERATOR_CONFIRMED). A Home NÃO é marcada como estabelecida.
+        sessionState.status = 'AUTHENTICATED';
+        sessionState.provenByRunner = false;
+        sessionState.authenticatedCpf = undefined;
+        sessionState.origin = 'OPERATOR_CONFIRMED';
+
+        resumePreconditionSatisfied = true;
+        resumeStateProven = resumeContract.targetState;
+
+        console.log(`Tela de produtos da jornada manual confirmada.`);
+        console.log(`Executando fluxo funcional do Cenário ${scenario.id} a partir da seleção de produtos...`);
+      }
 
       // 1. Caso --reuse-session esteja habilitado e o estado seja inicial (UNKNOWN), sem perda prévia de confiança
       if (
+        !resumePreconditionSatisfied &&
         options.reuseSession &&
         sessionState.status === 'UNKNOWN' &&
         !sessionState.trustLost
@@ -555,7 +786,7 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
 
         let homeExitCode = 0;
 
-        if (!homeAlreadyEstablished) {
+        if (!homeAlreadyEstablished && !resumePreconditionSatisfied) {
           console.log('');
           console.log('============================================================');
           console.log(`Cenário: ${String(scenario.name)}`);
@@ -744,18 +975,25 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
             return result;
           }
         } else {
-          // homeExitCode === 0: Home confirmada ou restabelecida, executa cenário diretamente reutilizando a sessão
-          if (homeAlreadyEstablished) {
+          // homeExitCode === 0: Home confirmada ou restabelecida, ou retomada aprovada
+          if (resumePreconditionSatisfied) {
+            // Mensagem de início do fluxo já exibida na preparação da retomada
+          } else if (homeAlreadyEstablished) {
             console.log(`Home confirmada. Executando fluxo funcional do Cenário ${scenario.id}...`);
           } else {
             console.log(`Home restabelecida. Executando fluxo funcional do Cenário ${scenario.id}...`);
+          }
+
+          const extraArgs = ['-e', 'CLEAR_STATE=false'];
+          if (resumePreconditionSatisfied && resumeContract) {
+            extraArgs.push('-e', `${resumeContract.envVarName}=true`);
           }
 
           const scenarioCommand = buildMaestroCommand({
             scenario,
             reportPath: scenarioReportPath,
             sessionDir,
-            extraArgs: ['-e', 'CLEAR_STATE=false'],
+            extraArgs,
             platform,
             sourceEnv: env,
             childEnv: preflight.childEnv,
@@ -781,24 +1019,42 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
               status: 'ERROR',
               failureCategory: 'TECHNICAL_ERROR',
               sessionOrigin: activeOrigin,
-              steps: [
-                {
-                  name: 'session_reuse',
-                  description:
-                    activeOrigin === 'OPERATOR_CONFIRMED'
-                      ? 'Sessão confirmada pela responsável pela execução'
-                      : 'Sessão autenticada e comprovada pelo Runner',
-                  status: 'PASSED',
-                  exitCode: 0,
-                },
-                {
-                  name: 'scenario_execution',
-                  description: 'Execução do fluxo funcional do cenário',
-                  status: 'FAILED',
-                  exitCode: null,
-                  failureCategory: 'TECHNICAL_ERROR',
-                },
-              ],
+              ...(isResumeMode ? { executionMode: 'resume' as const, resumeRequestedState } : {}),
+              ...(resumeStateProven ? { resumeState: resumeStateProven } : {}),
+              steps: isResumeMode
+                ? [
+                    {
+                      name: 'precondition_check',
+                      description: `Verificação de pré-condição do estado inicial (${resumeContract?.description})`,
+                      status: 'PASSED',
+                      exitCode: 0,
+                    },
+                    {
+                      name: 'scenario_execution',
+                      description: 'Execução do fluxo funcional do cenário (retomada)',
+                      status: 'FAILED',
+                      exitCode: null,
+                      failureCategory: 'TECHNICAL_ERROR',
+                    },
+                  ]
+                : [
+                    {
+                      name: 'session_reuse',
+                      description:
+                        activeOrigin === 'OPERATOR_CONFIRMED'
+                          ? 'Sessão confirmada pela responsável pela execução'
+                          : 'Sessão autenticada e comprovada pelo Runner',
+                      status: 'PASSED',
+                      exitCode: 0,
+                    },
+                    {
+                      name: 'scenario_execution',
+                      description: 'Execução do fluxo funcional do cenário',
+                      status: 'FAILED',
+                      exitCode: null,
+                      failureCategory: 'TECHNICAL_ERROR',
+                    },
+                  ],
             };
             safeWriteReports(errorResult, sessionDir, options.skipWriteReports);
             if (err && typeof err === 'object') {
@@ -839,25 +1095,43 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
             exitCode: safeScenarioCode,
             status: resultStatus,
             sessionOrigin: activeOrigin,
+            ...(isResumeMode ? { executionMode: 'resume' as const, resumeRequestedState } : {}),
+            ...(resumeStateProven ? { resumeState: resumeStateProven } : {}),
             ...(isPassed ? {} : { failureCategory: 'MAESTRO_EXECUTION_FAILURE' as const }),
-            steps: [
-              {
-                name: 'session_reuse',
-                description:
-                  activeOrigin === 'OPERATOR_CONFIRMED'
-                    ? 'Sessão confirmada pela responsável pela execução'
-                    : 'Sessão autenticada e comprovada pelo Runner',
-                status: 'PASSED',
-                exitCode: 0,
-              },
-              {
-                name: 'scenario_execution',
-                description: 'Execução do fluxo funcional do cenário',
-                status: isPassed ? 'PASSED' : 'FAILED',
-                exitCode: safeScenarioCode,
-                ...(isPassed ? {} : { failureCategory: 'MAESTRO_EXECUTION_FAILURE' as const }),
-              },
-            ],
+            steps: isResumeMode
+              ? [
+                  {
+                    name: 'precondition_check',
+                    description: `Verificação de pré-condição do estado inicial (${resumeContract?.description})`,
+                    status: 'PASSED',
+                    exitCode: 0,
+                  },
+                  {
+                    name: 'scenario_execution',
+                    description: 'Execução do fluxo funcional do cenário (retomada)',
+                    status: isPassed ? 'PASSED' : 'FAILED',
+                    exitCode: safeScenarioCode,
+                    ...(isPassed ? {} : { failureCategory: 'MAESTRO_EXECUTION_FAILURE' as const }),
+                  },
+                ]
+              : [
+                  {
+                    name: 'session_reuse',
+                    description:
+                      activeOrigin === 'OPERATOR_CONFIRMED'
+                        ? 'Sessão confirmada pela responsável pela execução'
+                        : 'Sessão autenticada e comprovada pelo Runner',
+                    status: 'PASSED',
+                    exitCode: 0,
+                  },
+                  {
+                    name: 'scenario_execution',
+                    description: 'Execução do fluxo funcional do cenário',
+                    status: isPassed ? 'PASSED' : 'FAILED',
+                    exitCode: safeScenarioCode,
+                    ...(isPassed ? {} : { failureCategory: 'MAESTRO_EXECUTION_FAILURE' as const }),
+                  },
+                ],
           };
           safeWriteReports(result, sessionDir, options.skipWriteReports);
           return result;
@@ -1682,6 +1956,35 @@ export async function runSuite(options: RunSuiteOptions): Promise<RunSuiteResult
     }
   }
 
+  // Rejeição antecipada de opções incompatíveis com --resume
+  if (options.resume) {
+    if (!options.reuseSession) {
+      throw new ScenarioSelectionError(
+        '[ERRO] A opcao --resume requer explicitamente a opcao --reuse-session.',
+        'INCOMPATIBLE_OPTIONS'
+      );
+    }
+    if (options.clearState) {
+      throw new ScenarioSelectionError(
+        '[ERRO] Combinacao incompativel: a opcao --resume nao pode ser utilizada juntamente com --clear-state.',
+        'INCOMPATIBLE_OPTIONS'
+      );
+    }
+    if (scope !== 'single') {
+      throw new ScenarioSelectionError(
+        "[ERRO] A opcao --resume e compativel apenas com a execucao de um cenario individual elegivel (incompativel com --ids, --tag e 'all').",
+        'INCOMPATIBLE_OPTIONS'
+      );
+    }
+    const singleScenario = scenarios[0];
+    if (!isScenarioEligibleForResume(singleScenario.id)) {
+      throw new ScenarioSelectionError(
+        `[ERRO] Cenario '${singleScenario.id}' (${singleScenario.name}) nao e elegivel para retomada (--resume). Apenas cenarios com contrato de retomada cadastrado sao suportados.`,
+        'INELIGIBLE_FOR_RESUME'
+      );
+    }
+  }
+
   // 2. Identificador único de sessão e diretório de artefatos
   const sessionId = options.sessionId || generateSessionId();
   const sessionDir = path.resolve(projectRoot, 'artifacts', 'results', sessionId);
@@ -1712,6 +2015,9 @@ export async function runSuite(options: RunSuiteOptions): Promise<RunSuiteResult
   console.log(`Cenários:     ${scenarios.length} selecionado(s) (${scenarios.map((s) => s.id).join(', ')})`);
   console.log(`ClearState:   ${options.clearState ? 'Sim (CLEAR_STATE=true)' : 'Não (CLEAR_STATE=false)'}`);
   console.log(`ReuseSession: ${options.reuseSession ? 'Sim (--reuse-session)' : 'Não'}`);
+  if (options.resume) {
+    console.log(`Resume:       Sim (--resume)`);
+  }
   console.log('============================================================');
   console.log('');
 
@@ -1740,6 +2046,7 @@ export async function runSuite(options: RunSuiteOptions): Promise<RunSuiteResult
         scenario,
         clearState: options.clearState,
         reuseSession: options.reuseSession,
+        resume: options.resume,
         projectRoot,
         sessionId,
         sessionDir,
@@ -1852,6 +2159,7 @@ export async function runSuite(options: RunSuiteOptions): Promise<RunSuiteResult
     scope,
     tag,
     ids,
+    resume: options.resume,
     selectedScenarios: scenarios,
     results,
     unexecutedScenarios,
@@ -1896,6 +2204,7 @@ export async function runSuite(options: RunSuiteOptions): Promise<RunSuiteResult
     scope,
     tag,
     ids,
+    resume: options.resume,
     selectedScenarios: scenarios,
     results,
     unexecutedScenarios,

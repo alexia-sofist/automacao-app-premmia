@@ -35,36 +35,12 @@ appId: com.brapp.work
       - assertVisible: ${output.payment.fuelServiceOption}
       - tapOn: ${output.payment.fuelServiceOption}
 
-# Validar a chegada obrigatória à jornada manual.
+# Validar a chegada obrigatória à jornada manual reutilizando o subflow centralizado.
 - extendedWaitUntil:
     visible: ${output.payment.selectFuelTitle}
     timeout: 20000
 
-- assertVisible: ${output.payment.selectFuelPromptText}
-- assertVisible: ${output.payment.selectFuelTitle}
-
-- assertVisible:
-    id: ${output.payment.selectFuelGasStationName}
-
-- copyTextFrom:
-    id: ${output.payment.selectFuelGasStationName}
-
-- runScript:
-    file: ../utils/station-comparator.js
+- runFlow:
+    file: validate-manual-products-ready.yaml
     env:
-      ACTION: compare
-
-- assertTrue: ${output.stationMatch === true}
-
-- assertVisible:
-    id: ${output.payment.selectFuelHeaderCancelButton}
-
-# Continuar deve permanecer desabilitado antes da seleção.
-- assertVisible:
-    id: ${output.payment.selectFuelContinueButton}
-    enabled: false
-
-# Catálogo dinâmico: pelo menos um produto disponível.
-- assertVisible:
-    id: ${output.payment.selectFuelItemContainerPattern}
-    index: 0
+      RESUME_AT_PRODUCTS: 'false'

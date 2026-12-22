@@ -1,0 +1,66 @@
+appId: com.brapp.work
+---
+# ==============================================================================
+# Subflow: Validação da Prontidão da Tela de Seleção de Produtos (Jornada Manual)
+# Valida título, prompt, identificação do posto esperado, botão de cancelamento,
+# catálogo dinâmico com pelo menos um produto e botão Continuar inicialmente
+# desabilitado.
+# Modo convencional: valida e compara contra a referência capturada na Home.
+# Modo de retomada: valida padrão textual do Page Object e inicializa a referência.
+# ==============================================================================
+
+# Passo 1: Inicialização dos seletores nos Page Objects caso ainda não carregados
+- runFlow:
+    when:
+      true: ${typeof output === 'undefined' || typeof output.payment === 'undefined'}
+    file: load-pages.yaml
+
+# Passo 2: Validação obrigatória da tela de produtos da jornada manual
+- assertVisible: ${output.payment.selectFuelPromptText}
+- assertVisible: ${output.payment.selectFuelTitle}
+
+# Passo 3: Validação do estabelecimento comercial
+# No modo de retomada: valida pelo padrão textual independente do Page Object e inicializa a referência via capture
+- runFlow:
+    when:
+      true: ${typeof RESUME_AT_PRODUCTS !== 'undefined' && RESUME_AT_PRODUCTS === 'true'}
+    commands:
+      - assertVisible:
+          id: ${output.payment.selectFuelGasStationName}
+          text: ${output.payment.manualHomeStationName}
+      - copyTextFrom:
+          id: ${output.payment.selectFuelGasStationName}
+      - runScript:
+          file: ../utils/station-comparator.js
+          env:
+            ACTION: capture
+      - assertTrue: ${typeof output.expectedStationName === 'string' && output.expectedStationName.length > 0}
+
+# No modo convencional (padrão seguro): valida presença, copia texto e compara com a referência da Home
+- runFlow:
+    when:
+      true: ${typeof RESUME_AT_PRODUCTS === 'undefined' || RESUME_AT_PRODUCTS !== 'true'}
+    commands:
+      - assertVisible:
+          id: ${output.payment.selectFuelGasStationName}
+      - copyTextFrom:
+          id: ${output.payment.selectFuelGasStationName}
+      - runScript:
+          file: ../utils/station-comparator.js
+          env:
+            ACTION: compare
+      - assertTrue: ${output.stationMatch === true}
+
+# Passo 4: Validação da presença do botão de cancelamento do cabeçalho
+- assertVisible:
+    id: ${output.payment.selectFuelHeaderCancelButton}
+
+# Passo 5: Validação de que o botão Continuar está inicialmente desabilitado (sem seleção prévia)
+- assertVisible:
+    id: ${output.payment.selectFuelContinueButton}
+    enabled: false
+
+# Passo 6: Validação do catálogo dinâmico com pelo menos um produto disponível
+- assertVisible:
+    id: ${output.payment.selectFuelItemContainerPattern}
+    index: 0
