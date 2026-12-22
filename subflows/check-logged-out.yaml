@@ -1,0 +1,29 @@
+appId: com.brapp.work
+---
+# ==============================================================================
+# Subflow: Verificação de estado deslogado
+# Valida se o aplicativo se encontra na tela inicial deslogada (onboarding ou CPF),
+# abrindo o aplicativo preservando os dados existentes.
+# ==============================================================================
+
+- runFlow:
+    when:
+      true: ${typeof output === 'undefined' || typeof output.authentication === 'undefined' || typeof output.onboarding === 'undefined'}
+    file: load-pages.yaml
+
+# Reabrir o aplicativo preservando os dados
+- launchApp:
+    clearState: false
+
+- runFlow:
+    when:
+      visible: ${output.onboarding.welcomeButton}
+    commands:
+      - assertVisible: ${output.onboarding.welcomeButton}
+
+- runFlow:
+    when:
+      notVisible: ${output.onboarding.welcomeButton}
+    commands:
+      - assertVisible:
+          id: ${output.authentication.cpfInput}

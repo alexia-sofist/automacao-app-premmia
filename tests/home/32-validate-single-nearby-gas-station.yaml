@@ -1,0 +1,46 @@
+appId: com.brapp.work
+tags:
+  - home
+  - geolocation
+  - requires-otp
+  - positive
+---
+# ==============================================================================
+# Cenário 32 — Validação de Usuário Próximo de um Único Posto
+# Acessa Dev Menu > GPS, seleciona Posto S. Cristóvão, retorna à Home e valida:
+# - Cabeçalho "Você está no posto"
+# - Identificação do Posto S. Cristóvão
+# - Apresentação de um único posto, sem carrossel
+# - Botão "Pagar" habilitado dentro do card
+# ==============================================================================
+
+# Passo 1: Inicialização dos seletores nos Page Objects
+- runFlow: ../../subflows/load-pages.yaml
+
+# Passo 2: Validação mandatória de pré-requisito dos Page Objects carregados
+- assertTrue: ${typeof output.home !== 'undefined' && typeof output.payment !== 'undefined'}
+
+# Passo 3: Configuração da geolocalização no Dev Menu (selecionar Posto S. Cristóvão)
+- runFlow:
+    file: ../../subflows/configure-gps-location.yaml
+    env:
+      GPS_ACTION: SELECT
+      GPS_LOCATION_NAME: '.*Posto S[.]? *Crist[oó]v[aã]o.*'
+
+# Passo 4: Validação do cabeçalho de único posto próximo
+- extendedWaitUntil:
+    visible: ${output.home.singleStationPromptTitle}
+    timeout: 15000
+
+- assertVisible: ${output.home.singleStationPromptTitle}
+
+# Passo 5: Validação da identificação do Posto S. Cristóvão
+- assertVisible: ${output.home.stationPostoSCristovao}
+
+# Passo 6: Validação de apresentação de um único posto (ausência do cabeçalho de carrossel)
+- assertNotVisible: ${output.home.multipleStationsPromptTitle}
+
+# Passo 7: Validação do botão "Pagar" habilitado dentro do card do posto
+- assertVisible:
+    id: ${output.home.singleStationPayButton}
+    enabled: true

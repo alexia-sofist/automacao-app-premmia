@@ -1,0 +1,70 @@
+appId: com.brapp.work
+---
+# Navegação compartilhada da Home até os produtos da jornada manual.
+
+- runFlow:
+    when:
+      true: ${typeof output === 'undefined' || typeof output.home === 'undefined' || typeof output.payment === 'undefined'}
+    file: load-pages.yaml
+
+# Preparação da localização e captura do nome do estabelecimento.
+- runFlow:
+    file: configure-payment-location.yaml
+
+- assertVisible:
+    id: ${output.home.singleStationPayButton}
+    enabled: true
+
+- assertTrue: ${typeof output.expectedStationName === 'string' && output.expectedStationName.length > 0}
+
+# Acionamento do pagamento no card do posto único.
+- tapOn:
+    id: ${output.home.singleStationPayButton}
+
+# Aguardar um dos dois estados esperados.
+- extendedWaitUntil:
+    visible: ${output.payment.manualPaymentEntryTitle}
+    timeout: 20000
+
+# Selecionar Abastecimento somente quando o modal for apresentado.
+- runFlow:
+    when:
+      visible: ${output.payment.serviceSelectionTitle}
+    commands:
+      - assertVisible: ${output.payment.serviceSelectionTitle}
+      - assertVisible: ${output.payment.fuelServiceOption}
+      - tapOn: ${output.payment.fuelServiceOption}
+
+# Validar a chegada obrigatória à jornada manual.
+- extendedWaitUntil:
+    visible: ${output.payment.selectFuelTitle}
+    timeout: 20000
+
+- assertVisible: ${output.payment.selectFuelPromptText}
+- assertVisible: ${output.payment.selectFuelTitle}
+
+- assertVisible:
+    id: ${output.payment.selectFuelGasStationName}
+
+- copyTextFrom:
+    id: ${output.payment.selectFuelGasStationName}
+
+- runScript:
+    file: ../utils/station-comparator.js
+    env:
+      ACTION: compare
+
+- assertTrue: ${output.stationMatch === true}
+
+- assertVisible:
+    id: ${output.payment.selectFuelHeaderCancelButton}
+
+# Continuar deve permanecer desabilitado antes da seleção.
+- assertVisible:
+    id: ${output.payment.selectFuelContinueButton}
+    enabled: false
+
+# Catálogo dinâmico: pelo menos um produto disponível.
+- assertVisible:
+    id: ${output.payment.selectFuelItemContainerPattern}
+    index: 0

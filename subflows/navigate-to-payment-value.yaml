@@ -1,0 +1,84 @@
+appId: com.brapp.work
+---
+# ==============================================================================
+# Subflow: Navegação compartilhada até a Tela de Preenchimento de Valor
+# Acessa produtos, seleciona dinamicamente o primeiro produto disponível,
+# avança para a tela de valor e valida a consistência de dados e estado desabilitado.
+# ==============================================================================
+
+# Passo 1: Inicialização dos seletores nos Page Objects caso ainda não carregados
+- runFlow:
+    when:
+      true: ${typeof output === 'undefined' || typeof output.payment === 'undefined'}
+    file: load-pages.yaml
+
+# Passo 2: Navegação da Home até a seleção de produtos (com captura do nome do posto)
+- runFlow:
+    file: navigate-to-payment-products.yaml
+
+# Passo 3: Seleção dinâmica do primeiro produto disponível (independente de catálogo fixo) e captura do nome
+- tapOn:
+    id: ${output.payment.selectFuelItemContainerPattern}
+    index: 0
+
+- copyTextFrom:
+    id: ${output.payment.selectFuelItemContainerPattern}
+    index: 0
+
+- evalScript: ${output.expectedProductName = String(maestro.copiedText).trim()}
+
+# Passo 4: Validação da habilitação do botão Continuar após a seleção do produto
+- assertVisible:
+    id: ${output.payment.selectFuelContinueButton}
+    enabled: true
+
+# Passo 5: Acionamento do botão Continuar para avanço à tela de valor
+- tapOn:
+    id: ${output.payment.selectFuelContinueButton}
+
+# Passo 6: Espera condicional pelo carregamento completo da tela de valor
+- extendedWaitUntil:
+    visible:
+      id: ${output.payment.amountInput}
+    timeout: 15000
+
+# Passo 7: Validação dos componentes funcionais e consistência de dados do posto
+- assertVisible: ${output.payment.amountPromptText}
+- assertVisible: ${output.payment.amountTitle}
+- assertVisible:
+    id: ${output.payment.amountGasStationName}
+- copyTextFrom:
+    id: ${output.payment.amountGasStationName}
+- runScript:
+    file: ../utils/station-comparator.js
+    env:
+      ACTION: compare
+- assertTrue: ${output.stationMatch === true}
+- assertVisible:
+    id: ${output.payment.amountBackButton}
+- assertVisible:
+    id: ${output.payment.amountCancelButton}
+- assertVisible:
+    id: ${output.payment.amountInput}
+
+# Validação do estado inicial do campo monetário zerado
+- assertVisible:
+    id: ${output.payment.amountInput}
+    text: '^R\$\s*0,00$'
+
+# Passo 8: Validação estrita do estado inicial desabilitado de Continuar na tela de valor
+- assertVisible:
+    id: ${output.payment.amountContinueButton}
+    enabled: false
+
+# Passo 9: Validação de presença dos cinco atalhos monetários mapeados
+- assertVisible:
+    id: ${output.payment.shortcutButton5}
+- assertVisible:
+    id: ${output.payment.shortcutButton10}
+- assertVisible:
+    id: ${output.payment.shortcutButton20}
+- assertVisible:
+    id: ${output.payment.shortcutButton50}
+- assertVisible:
+    id: ${output.payment.shortcutButton100}

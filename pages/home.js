@@ -14,6 +14,27 @@ output.home = {
 
   // Modal promocional exibido na Home (comprovados via hierarquia)
   homePopupModal: 'home-popup-modal',
-  homePopupCloseButton: 'home-popup-close-button'
+  homePopupCloseButton: 'home-popup-close-button',
+
+  // Seção de geolocalização e postos na Home
+  nearestStationSectionTitle: '.*Posto mais próximo de você.*',
+  seeMapButtonText: '.*Ver mapa.*',
+  routeButtonText: '.*Traçar rota.*',
+
+  // Estados de geolocalização na Home (textos de prompt)
+  multipleStationsPromptTitle: '.*Em qual posto você está\\?.*',
+  singleStationPromptTitle: '.*Você está no posto.*',
+
+  // Nomes de postos esperados nos cenários de geolocalização
+  stationBracarenseTeste: '(?i).*Bracarense.*teste.*',
+  stationPostoBrasil: '.*Posto Brasil.*',
+  stationPostoSCristovao: '(?i).*Posto S\\.?.*Crist[oó]v[aã]o.*',
+
+  // Botões de pagamento na Home
+  payAtStationButtonText: '.*Pagar neste posto.*',
+  singleStationPayButton: 'home-gas-station-pay-button',
+  singleStationPayButtonText: '.*Pagar.*',
+  bottomBarPayButton: 'tab-bar-stations',
+  bottomBarPayButtonText: '^Pagar$'
 };
 

@@ -3,29 +3,48 @@ appId: com.brapp.work
 # Subflow: Navegação até a tela de confirmação de código SMS
 # Reutiliza o subflow validado de navegação até a senha e seleciona SMS como canal de 2FA
 
-# Passo 1: Inicialização estratégica com ClearState sob demanda
+# Passo 1: Inicialização estratégica e navegação até a tela de senha
 # Caso CLEAR_STATE=true seja solicitado, prevalece sobre a reutilização e força a limpeza completa
 - runFlow:
     when:
       true: ${typeof CLEAR_STATE !== 'undefined' && CLEAR_STATE === 'true'}
     file: navigate-to-password.yaml
 
-# Passo 2: Navegação e transições quando a tela de SMS ainda não estiver visível
+# Sem CLEAR_STATE: navegar até a senha somente quando não estiver na tela de confirmação OTP,
+# na seleção de canal 2FA ou na tela de senha
+- runFlow:
+    when:
+      true: ${typeof CLEAR_STATE === 'undefined' || CLEAR_STATE !== 'true'}
+    commands:
+      - runFlow:
+          when:
+            notVisible:
+              id: ${output.authentication.otpCodeInput}
+          commands:
+            - runFlow:
+                when:
+                  notVisible: ${output.authentication.twoFactorOptionSms}
+                commands:
+                  - runFlow:
+                      when:
+                        notVisible:
+                          id: ${output.authentication.passwordInput}
+                      file: navigate-to-password.yaml
+
+# Passo 2: Validação da tela de senha, preenchimento e seleção do canal SMS
 - runFlow:
     when:
       notVisible:
         id: ${output.authentication.otpCodeInput}
     commands:
-      # Navega até a tela de senha via subflow reutilizável (recupera estados residuais e modais de 2FA do cenário 08)
-      - runFlow:
-          file: navigate-to-password.yaml
-
-      # Se estiver na tela de senha, preenche e submete MAESTRO_TEST_PASSWORD
+      # Se estiver na tela de senha, valida o campo, preenche e submete MAESTRO_TEST_PASSWORD
       - runFlow:
           when:
             visible:
               id: ${output.authentication.passwordInput}
           commands:
+            - assertVisible:
+                id: ${output.authentication.passwordInput}
             - tapOn:
                 id: ${output.authentication.passwordInput}
             - eraseText
@@ -35,7 +54,7 @@ appId: com.brapp.work
                 visible: ${output.authentication.twoFactorTitle}
                 timeout: 20000
 
-      # Se estiver na seleção de 2FA (pós-senha), seleciona o canal SMS
+      # Se estiver na seleção de 2FA (pós-senha ou estado inicial), seleciona o canal SMS sem exigir senha
       - runFlow:
           when:
             visible: ${output.authentication.twoFactorOptionSms}

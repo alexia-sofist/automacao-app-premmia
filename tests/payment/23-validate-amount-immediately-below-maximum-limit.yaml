@@ -1,0 +1,84 @@
+appId: com.brapp.work
+tags:
+  - payment
+  - manual-payment
+  - requires-otp
+  - negative
+---
+# ==============================================================================
+# Cenário 23 — Restrição e Desfecho de Pagamento com Pix (Valor Abaixo do Limite Máximo)
+# Aplica Boundary Value Analysis testando R$ 5.999,99 (faixa de R$ 3.000,01 até
+# R$ 6.000,00) na jornada manual. Valida a exibição do primeiro modal de restrição
+# ao Pix, sua confirmação e o desfecho esperado: bloqueio com retorno à Home caso
+# o estabelecimento não aceite Pix, ou avanço ao checkout com validação do resumo
+# e valor caso o Pix seja aceito.
+# ==============================================================================
+
+# Passo 1: Inicialização dos seletores nos Page Objects
+- runFlow: ../../subflows/load-pages.yaml
+
+# Passo 2: Validação de pré-requisito
+- assertTrue: ${typeof output.home !== 'undefined' && typeof output.payment !== 'undefined'}
+
+# Passo 3: Navegação compartilhada até a tela de valor
+- runFlow:
+    file: ../../subflows/navigate-to-payment-value.yaml
+
+# Passo 4: Pré-condição de utilização do posto atual
+- assertVisible:
+    id: ${output.payment.amountGasStationName}
+
+- copyTextFrom:
+    id: ${output.payment.amountGasStationName}
+
+- runScript:
+    file: ../../utils/station-comparator.js
+    env:
+      ACTION: compare
+
+- assertTrue: ${output.stationMatch === true}
+
+# Passo 5: Foco no campo monetário e inserção do limite imediatamente inferior (599999 -> R$ 5.999,99)
+- tapOn:
+    id: ${output.payment.amountInput}
+
+- inputText: "599999"
+
+# Passo 6: Blur obrigatório em área neutra e comprovação do valor preenchido no componente
+- tapOn:
+    id: ${output.payment.amountGasStationName}
+
+- assertVisible:
+    id: ${output.payment.amountInput}
+    text: '^R\$\s*5\.999,99$'
+
+# Passo 7: Confirmação da habilitação e acionamento do botão Continuar
+- assertVisible:
+    id: ${output.payment.amountContinueButton}
+    enabled: true
+
+- tapOn:
+    id: ${output.payment.amountContinueButton}
+
+# Passo 8: Validação e confirmação do primeiro modal informativo de restrição ao PIX (faixa de R$ 3.000,01 a R$ 6.000,00)
+- extendedWaitUntil:
+    visible:
+      id: ${output.payment.pixRestrictionModalConfirmButton}
+    timeout: 15000
+
+- assertVisible: ${output.payment.pixRestrictionModalTitle}
+
+- assertVisible: ${output.payment.pixRestrictionModalMessage}
+
+- assertVisible:
+    id: ${output.payment.pixRestrictionModalConfirmButton}
+    text: ${output.payment.pixRestrictionModalConfirmButtonText}
+
+- tapOn:
+    id: ${output.payment.pixRestrictionModalConfirmButton}
+
+# Passo 9: Validação do desfecho após confirmação da restrição ao PIX (bloqueio ou avanço ao checkout)
+- runFlow:
+    file: ../../subflows/validate-manual-pix-outcome.yaml
+    env:
+      EXPECTED_AMOUNT_PATTERN: '^R\$\s*5\.999,99$'

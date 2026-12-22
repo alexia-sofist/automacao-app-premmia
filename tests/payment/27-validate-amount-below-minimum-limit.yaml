@@ -1,0 +1,55 @@
+appId: com.brapp.work
+tags:
+  - payment
+  - manual-payment
+  - requires-otp
+  - negative
+---
+# ==============================================================================
+# Cenário 27 — Valor Abaixo do Limite Mínimo Permitido
+# Valida a tentativa de avanço com valor inferior ao piso operacional de R$ 0,50
+# (preenchimento de R$ 0,40), confirmando botão desabilitado e bloqueio de avanço.
+# ==============================================================================
+
+# Passo 1: Inicialização dos seletores nos Page Objects
+- runFlow: ../../subflows/load-pages.yaml
+
+# Passo 2: Validação de pré-requisito
+- assertTrue: ${typeof output.home !== 'undefined' && typeof output.payment !== 'undefined'}
+
+# Passo 3: Navegação compartilhada até a tela de valor
+- runFlow:
+    file: ../../subflows/navigate-to-payment-value.yaml
+
+# Passo 4: Foco no campo monetário e inserção de valor abaixo do piso (40 -> R$ 0,40)
+- tapOn:
+    id: ${output.payment.amountInput}
+
+- inputText: "40"
+
+# Passo 5: Blur obrigatório em área neutra e comprovação do valor preenchido no componente
+- tapOn:
+    id: ${output.payment.amountGasStationName}
+
+- assertVisible:
+    id: ${output.payment.amountInput}
+    text: '^R\$\s*0,40$'
+
+# Passo 6: Validação estrita do botão Continuar desabilitado para valor abaixo do piso de R$ 0,50
+- assertVisible:
+    id: ${output.payment.amountContinueButton}
+    enabled: false
+
+# Passo 7: Tentativa inócua de avanço acionando o botão Continuar
+- tapOn:
+    id: ${output.payment.amountContinueButton}
+
+# Passo 8: Confirmação de permanência na tela de valor e bloqueio de avanço ao Checkout
+- assertVisible: ${output.payment.amountTitle}
+- assertVisible:
+    id: ${output.payment.amountInput}
+- assertVisible:
+    id: ${output.payment.amountContinueButton}
+    enabled: false
+- assertNotVisible:
+    id: ${output.payment.checkoutOrderSummary}

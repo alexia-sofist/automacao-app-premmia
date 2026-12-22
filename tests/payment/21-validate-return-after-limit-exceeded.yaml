@@ -1,0 +1,75 @@
+appId: com.brapp.work
+tags:
+  - payment
+  - manual-payment
+  - requires-otp
+  - positive
+---
+# ==============================================================================
+# Cenário 21 — Retorno à Home Após Confirmação de Limite Excedido
+# Valida que ao acionar 'Ok, entendi' no modal de limite excedido, o modal é
+# encerrado e a aplicação retorna à Home autenticada, sem telas residuais da jornada.
+# ==============================================================================
+
+# Passo 1: Inicialização dos seletores nos Page Objects
+- runFlow: ../../subflows/load-pages.yaml
+
+# Passo 2: Validação de pré-requisito
+- assertTrue: ${typeof output.home !== 'undefined' && typeof output.payment !== 'undefined'}
+
+# Passo 3: Navegação compartilhada até a tela de valor
+- runFlow:
+    file: ../../subflows/navigate-to-payment-value.yaml
+
+# Passo 4: Preenchimento do primeiro centavo acima do teto para acionamento do modal (R$ 6.000,01)
+- tapOn:
+    id: ${output.payment.amountInput}
+
+- inputText: "600001"
+
+# Passo 5: Blur em área neutra e comprovação do valor preenchido no componente
+- tapOn:
+    id: ${output.payment.amountGasStationName}
+
+- assertVisible:
+    id: ${output.payment.amountInput}
+    text: '^R\$\s*6\.000,01$'
+
+# Passo 6: Acionamento do botão Continuar
+- tapOn:
+    id: ${output.payment.amountContinueButton}
+
+# Passo 7: Espera condicional pelo modal de segurança e validação do conteúdo
+- extendedWaitUntil:
+    visible:
+      id: ${output.payment.securityModalConfirmButton}
+    timeout: 10000
+
+- assertVisible: ${output.payment.securityModalTitle}
+- assertVisible: ${output.payment.securityModalMessage}
+
+# Passo 8: Confirmação do modal pelo botão 'Ok, entendi'
+- tapOn:
+    id: ${output.payment.securityModalConfirmButton}
+
+# Passo 9: Confirmação condicional do retorno à Home autenticada e validação de seus componentes
+- extendedWaitUntil:
+    visible:
+      id: ${output.home.authenticatedIndicator}
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.home.authenticatedIndicator}
+- assertVisible:
+    id: ${output.home.homeHeaderContainer}
+- assertVisible:
+    id: ${output.payment.nearestGasStationContainer}
+
+# Passo 10: Validação negativa estrita: certificar ausência do modal e de telas anteriores
+# Não utiliza clearState para comprovação legítima da transição de retorno
+- assertNotVisible:
+    id: ${output.payment.securityModalConfirmButton}
+- assertNotVisible:
+    id: ${output.payment.amountInput}
+- assertNotVisible:
+    id: ${output.payment.selectFuelGasStationName}

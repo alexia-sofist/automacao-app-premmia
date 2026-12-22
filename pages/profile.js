@@ -5,6 +5,12 @@
  */
 
 output.profile = {
+  // Acesso ao Dev Menu na tela de Perfil do usuário autenticado
+  devMenuButton: 'profile-dev-menu-button',
+
+  // Botão padrão de retorno no cabeçalho
+  headerBackButton: 'header-back-icon-button',
+
   // Opção Sair na tela de Perfil do usuário autenticado
   logoutButton: 'profile-logout-button',
 

@@ -239,6 +239,15 @@ maestro-poc/
 * **Tratamento Condicional do Onboarding:** Atualização de `pages/onboarding.js` e `subflows/complete-login-stage-b.yaml` com o seletor `onboarding-close-icon-button` para fechar interações residuais pós-OTP preservando as asserções finais da Home.
 * **Comprovação em Dispositivo Físico:** Execução bem-sucedida de todos os 12 cenários funcionais com 100% de aprovação (Sessão `2026-12-14_102409_313`).
 
+### Marco 05.5: Estabilização Funcional e Reutilização de Sessão (16/12/2026)
+* **Reutilização de Sessão Autenticada no Runner:** Implementado gerenciamento controlado de sessão pós-login (Cenários 13 a 29) em `runner/runner.mts` e `runner/types.mts`. Quando autenticado e comprovado pelo Runner (`provenByRunner = true`), a Home é restabelecida uma única vez via `subflows/establish-authenticated-home.yaml` e o cenário funcional é executado diretamente, eliminando Etapa A, consulta OTP e Etapa B redundantes.
+* **Isolamento e Falha Segura:** Sessões não comprovadas pelo Runner ou com identidade divergente são bloqueadas com falha controlada de pré-condição (`precondition_check: FAILED`), sem iniciar autenticação indevidamente. O estado é invalidado para `UNKNOWN` em caso de perda ou falha. Com `--clear-state`, o comportamento de limpeza completa e autenticação independente é estritamente preservado.
+* **Cenário 08:** Corrigida condição de corrida na transição para a tela de senha em `subflows/navigate-to-password.yaml`, assegurando que o botão `Continuar` esteja visível e habilitado antes do toque.
+* **Etapa B Compartilhada:** Tratamento robusto de onboarding e popups em `subflows/complete-login-stage-b.yaml` com `optional: true` e sincronização via `notVisible`, eliminando timeouts e preservando as asserções finais estritas da Home.
+* **Cenário 24 (Limite Máximo):** Mapeamento e validação do modal informativo de restrição ao PIX para R$ 6.000,00 (`pages/payment.js` e `tests/payment/24-validate-amount-at-maximum-limit.yaml`), com confirmação e redirecionamento seguro ao Checkout.
+* **Cenário 26 (Retorno da Tela de Valor):** Substituição de variável legada indefinida pela validação dinâmica com `utils/station-comparator.js`.
+* **Validação Técnica Agrupada:** 85/85 testes unitários do Runner aprovados, 41/41 arquivos YAML validados sintaticamente (`check-syntax` OK) e conformidade no `git diff --check`.
+
 ---
 
 ## 5. Histórico e Métricas de Execução Mobile

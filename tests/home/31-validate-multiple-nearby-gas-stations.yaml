@@ -1,0 +1,71 @@
+appId: com.brapp.work
+tags:
+  - home
+  - geolocation
+  - requires-otp
+  - positive
+---
+# ==============================================================================
+# Cenário 31 — Validação de Usuário Próximo de Múltiplos Postos
+# Acessa Dev Menu > GPS, seleciona Posto Brasil, retorna à Home e valida:
+# - Cabeçalho "Em qual posto você está?"
+# - Carrossel com Bracarense Teste e Posto Brasil
+# - Alternância entre os dois postos no carrossel
+# - Botão "Pagar neste posto" habilitado
+# ==============================================================================
+
+# Passo 1: Inicialização dos seletores nos Page Objects
+- runFlow: ../../subflows/load-pages.yaml
+
+# Passo 2: Validação mandatória de pré-requisito dos Page Objects carregados
+- assertTrue: ${typeof output.home !== 'undefined' && typeof output.payment !== 'undefined'}
+
+# Passo 3: Configuração da geolocalização no Dev Menu (selecionar Posto Brasil)
+- runFlow:
+    file: ../../subflows/configure-gps-location.yaml
+    env:
+      GPS_ACTION: SELECT
+      GPS_LOCATION_NAME: '.*Posto Brasil.*'
+
+# Passo 4: Validação do cabeçalho de múltiplos postos próximos
+- extendedWaitUntil:
+    visible: ${output.home.multipleStationsPromptTitle}
+    timeout: 15000
+
+- assertVisible: ${output.home.multipleStationsPromptTitle}
+
+# Passo 5: Validação do container de posto e da exibição do primeiro posto no carrossel
+- assertVisible:
+    id: ${output.payment.nearestGasStationContainer}
+
+- assertVisible: ${output.home.stationBracarenseTeste}
+
+# Passo 6: Alternância para o segundo posto no carrossel (Posto Brasil)
+- swipe:
+    from:
+      id: ${output.payment.nearestGasStationContainer}
+    direction: LEFT
+
+# Passo 7: Validação da identificação do Posto Brasil após alternância
+- extendedWaitUntil:
+    visible: ${output.home.stationPostoBrasil}
+    timeout: 10000
+
+- assertVisible: ${output.home.stationPostoBrasil}
+
+# Passo 8: Alternância de retorno ao primeiro posto no carrossel (Bracarense teste)
+- swipe:
+    from:
+      id: ${output.payment.nearestGasStationContainer}
+    direction: RIGHT
+
+- extendedWaitUntil:
+    visible: ${output.home.stationBracarenseTeste}
+    timeout: 10000
+
+- assertVisible: ${output.home.stationBracarenseTeste}
+
+# Passo 9: Validação do botão "Pagar neste posto" habilitado
+- assertVisible:
+    id: ${output.payment.payAtStationButton}
+    enabled: true

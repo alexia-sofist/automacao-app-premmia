@@ -1,0 +1,59 @@
+appId: com.brapp.work
+tags:
+  - payment
+  - manual-payment
+  - requires-otp
+  - positive
+---
+# ==============================================================================
+# Cenário 26 — Retorno da Tela de Valor para a Seleção de Produtos
+# Valida o acionamento do botão Voltar na tela de valor, confirmando o retorno
+# consistente à tela de seleção de produtos e o encerramento da tela de valor.
+# ==============================================================================
+
+# Passo 1: Inicialização dos seletores nos Page Objects
+- runFlow: ../../subflows/load-pages.yaml
+
+# Passo 2: Validação de pré-requisito
+- assertTrue: ${typeof output.home !== 'undefined' && typeof output.payment !== 'undefined'}
+
+# Passo 3: Navegação compartilhada até a tela de valor
+- runFlow:
+    file: ../../subflows/navigate-to-payment-value.yaml
+
+# Passo 4: Acionamento do botão Voltar no cabeçalho da tela de valor
+- assertVisible:
+    id: ${output.payment.amountBackButton}
+
+- tapOn:
+    id: ${output.payment.amountBackButton}
+
+# Passo 5: Espera condicional pelo retorno à tela de seleção de produtos
+- extendedWaitUntil:
+    visible: ${output.payment.selectFuelTitle}
+    timeout: 15000
+
+# Passo 6: Validação funcional de presença dos componentes da tela de produtos e preservação da seleção
+- assertVisible: ${output.payment.selectFuelPromptText}
+- assertVisible: ${output.payment.selectFuelTitle}
+- assertVisible:
+    id: ${output.payment.selectFuelGasStationName}
+- copyTextFrom:
+    id: ${output.payment.selectFuelGasStationName}
+- runScript:
+    file: ../../utils/station-comparator.js
+    env:
+      ACTION: compare
+- assertTrue: ${output.stationMatch === true}
+- assertVisible:
+    id: ${output.payment.selectFuelHeaderCancelButton}
+
+# Validação mandatória de preservação da seleção anterior: Continuar permanece habilitado
+- assertVisible:
+    id: ${output.payment.selectFuelContinueButton}
+    enabled: true
+
+# Passo 7: Validação negativa estrita: confirmar ausência dos elementos da tela de valor
+- assertNotVisible:
+    id: ${output.payment.amountInput}
+- assertNotVisible: ${output.payment.amountTitle}

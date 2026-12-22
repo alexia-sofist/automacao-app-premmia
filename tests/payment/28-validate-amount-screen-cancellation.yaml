@@ -1,0 +1,48 @@
+appId: com.brapp.work
+tags:
+  - payment
+  - manual-payment
+  - requires-otp
+  - positive
+---
+# ==============================================================================
+# Cenário 28 — Cancelamento na Tela de Valor
+# Valida o acionamento do botão Cancelar na tela de valor, confirmando
+# o encerramento da jornada de pagamento e o retorno direto à Home autenticada.
+# ==============================================================================
+
+# Passo 1: Inicialização dos seletores nos Page Objects
+- runFlow: ../../subflows/load-pages.yaml
+
+# Passo 2: Validação de pré-requisito
+- assertTrue: ${typeof output.home !== 'undefined' && typeof output.payment !== 'undefined'}
+
+# Passo 3: Navegação compartilhada até a tela de valor
+- runFlow:
+    file: ../../subflows/navigate-to-payment-value.yaml
+
+# Passo 4: Acionamento do botão Cancelar na tela de valor
+- assertVisible:
+    id: ${output.payment.amountCancelButton}
+
+- tapOn:
+    id: ${output.payment.amountCancelButton}
+
+# Passo 5: Espera condicional pelo retorno à Home autenticada
+- extendedWaitUntil:
+    visible:
+      id: ${output.home.authenticatedIndicator}
+    timeout: 15000
+
+# Passo 6: Validação funcional de presença dos componentes da Home autenticada
+- assertVisible:
+    id: ${output.home.authenticatedIndicator}
+- assertVisible:
+    id: ${output.home.homeHeaderContainer}
+- assertVisible:
+    id: ${output.payment.nearestGasStationContainer}
+
+# Passo 7: Validação negativa estrita: confirmar ausência do campo e título de valor
+- assertNotVisible:
+    id: ${output.payment.amountInput}
+- assertNotVisible: ${output.payment.amountTitle}

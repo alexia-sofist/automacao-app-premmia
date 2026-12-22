@@ -37,6 +37,24 @@ export const CONTROLLED_SCENARIOS: Record<string, string> = {
   '12': '12-validate-complete-login',
   '13': '13-validate-successful-logout',
   '14': '14-validate-logout-cancellation',
+  '15': '15-validate-available-products',
+  '16': '16-validate-product-selection-and-switching',
+  '17': '17-validate-zero-amount',
+  '18': '18-validate-amount-shortcuts',
+  '19': '19-validate-manual-amount-entry',
+  '20': '20-validate-amount-above-maximum-limit',
+  '21': '21-validate-return-after-limit-exceeded',
+  '22': '22-validate-proceed-with-valid-amount',
+  '23': '23-validate-amount-immediately-below-maximum-limit',
+  '24': '24-validate-amount-at-maximum-limit',
+  '25': '25-validate-product-selection-cancellation',
+  '26': '26-validate-amount-screen-return',
+  '27': '27-validate-amount-below-minimum-limit',
+  '28': '28-validate-amount-screen-cancellation',
+  '29': '29-validate-checkout-cancellation',
+  '30': '30-validate-distant-gas-station',
+  '31': '31-validate-multiple-nearby-gas-stations',
+  '32': '32-validate-single-nearby-gas-station',
 };
 
 /**
@@ -54,6 +72,14 @@ export const CONTROLLED_STEPS: Record<string, { name: string; description: strin
   stage_b: {
     name: 'stage_b',
     description: 'Etapa B — Submissão OTP e validação da Home',
+  },
+  session_reuse: {
+    name: 'session_reuse',
+    description: 'Reutilização de sessão autenticada',
+  },
+  precondition_check: {
+    name: 'precondition_check',
+    description: 'Verificação de pré-condição da sessão',
   },
   scenario_execution: {
     name: 'scenario_execution',

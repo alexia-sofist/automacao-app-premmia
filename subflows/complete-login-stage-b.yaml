@@ -69,83 +69,68 @@ appId: com.brapp.work
     id: ${output.authentication.otpCodeInput}
 
 # Passo 10: Sincronização condicional da Home e tratamento do onboarding e popup promocional
-# 10.1: Aguardar cabeçalho da Home OU fechamento do onboarding OU fechamento do popup
 - extendedWaitUntil:
     visible:
-      id: ${output.home.homeHeaderContainer + '|' + output.home.homePopupCloseButton + '|' + output.onboarding.closeIconButton}
+      id: ${output.onboarding.closeIconButton + '|' + output.home.homePopupCloseButton + '|' + output.home.homeHeaderContainer}
     timeout: 20000
 
-# 10.2: Fechar o onboarding se estiver presente
-- runFlow:
-    when:
-      visible:
-        id: ${output.onboarding.closeIconButton}
+- repeat:
+    times: 3
     commands:
-      - tapOn:
-          id: ${output.onboarding.closeIconButton}
-      - extendedWaitUntil:
-          notVisible:
-            id: ${output.onboarding.closeIconButton}
-          timeout: 10000
+      - runFlow:
+          when:
+            visible:
+              id: ${output.onboarding.closeIconButton}
+          commands:
+            - tapOn:
+                id: ${output.onboarding.closeIconButton}
+                optional: true
 
-# Fechar o popup promocional se estiver presente
-- runFlow:
-    when:
-      visible:
-        id: ${output.home.homePopupCloseButton}
-    commands:
-      - tapOn:
-          id: ${output.home.homePopupCloseButton}
-      - extendedWaitUntil:
-          notVisible:
-            id: ${output.home.homePopupModal}
-          timeout: 10000
+      - runFlow:
+          when:
+            visible:
+              id: ${output.home.homePopupCloseButton}
+          commands:
+            - tapOn:
+                id: ${output.home.homePopupCloseButton}
+                optional: true
 
-# 10.3: Aguardar avatar autenticado OU fechamento do onboarding OU fechamento do popup
-- extendedWaitUntil:
-    visible:
-      id: ${output.home.authenticatedIndicator + '|' + output.home.homePopupCloseButton + '|' + output.onboarding.closeIconButton}
-    timeout: 10000
-
-# 10.4: Tratar o onboarding caso apareça após a primeira sincronização
-- runFlow:
-    when:
-      visible:
-        id: ${output.onboarding.closeIconButton}
-    commands:
-      - tapOn:
-          id: ${output.onboarding.closeIconButton}
-      - extendedWaitUntil:
-          notVisible:
-            id: ${output.onboarding.closeIconButton}
-          timeout: 10000
-      - extendedWaitUntil:
-          visible:
-            id: ${output.home.authenticatedIndicator + '|' + output.home.homePopupCloseButton}
-          timeout: 10000
-
-# Fechar o popup promocional se estiver presente
-- runFlow:
-    when:
-      visible:
-        id: ${output.home.homePopupCloseButton}
-    commands:
-      - tapOn:
-          id: ${output.home.homePopupCloseButton}
-      - extendedWaitUntil:
-          notVisible:
-            id: ${output.home.homePopupModal}
-          timeout: 10000
-
-# 10.5: Aguardar os elementos obrigatórios da Home e preservar as asserções finais
 - extendedWaitUntil:
     visible:
       id: ${output.home.homeHeaderContainer}
     timeout: 20000
 
+- runFlow:
+    when:
+      visible:
+        id: ${output.onboarding.closeIconButton}
+    commands:
+      - tapOn:
+          id: ${output.onboarding.closeIconButton}
+          optional: true
+
+- runFlow:
+    when:
+      visible:
+        id: ${output.home.homePopupCloseButton}
+    commands:
+      - tapOn:
+          id: ${output.home.homePopupCloseButton}
+          optional: true
+
 - extendedWaitUntil:
     visible:
       id: ${output.home.authenticatedIndicator}
+    timeout: 15000
+
+- extendedWaitUntil:
+    notVisible:
+      id: ${output.onboarding.closeIconButton}
+    timeout: 10000
+
+- extendedWaitUntil:
+    notVisible:
+      id: ${output.home.homePopupModal}
     timeout: 10000
 
 - assertVisible:

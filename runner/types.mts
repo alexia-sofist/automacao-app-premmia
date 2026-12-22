@@ -33,6 +33,14 @@ export type SpawnFunction = (
   options: SpawnOptions
 ) => ChildProcess;
 
+export type SessionStatus = 'AUTHENTICATED' | 'LOGGED_OUT' | 'UNKNOWN';
+
+export interface SessionState {
+  status: SessionStatus;
+  authenticatedCpf?: string;
+  provenByRunner?: boolean;
+}
+
 export interface RunScenarioOptions {
   target?: string;
   scenario?: ScenarioInfo;
@@ -46,6 +54,8 @@ export interface RunScenarioOptions {
   env?: NodeJS.ProcessEnv;
   platform?: string;
   fetchFn?: typeof fetch;
+  sessionState?: SessionState;
+  probeSession?: boolean;
 }
 
 export type StepStatus = 'PASSED' | 'FAILED' | 'NOT_RUN';
@@ -57,7 +67,14 @@ export type ControlledFailureCategory =
   | 'TECHNICAL_ERROR';
 
 export interface ScenarioStepResult {
-  name: 'stage_a' | 'otp_fetch' | 'stage_b' | 'scenario_execution' | string;
+  name:
+    | 'stage_a'
+    | 'otp_fetch'
+    | 'stage_b'
+    | 'session_reuse'
+    | 'precondition_check'
+    | 'scenario_execution'
+    | string;
   description: string;
   status: StepStatus;
   exitCode?: number | null;
@@ -98,6 +115,8 @@ export interface RunSuiteOptions {
   env?: NodeJS.ProcessEnv;
   platform?: string;
   fetchFn?: typeof fetch;
+  sessionState?: SessionState;
+  probeSession?: boolean;
 }
 
 export interface RunSuiteResult {

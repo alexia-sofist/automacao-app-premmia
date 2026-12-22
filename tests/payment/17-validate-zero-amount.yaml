@@ -1,0 +1,60 @@
+appId: com.brapp.work
+tags:
+  - payment
+  - manual-payment
+  - requires-otp
+  - negative
+---
+# ==============================================================================
+# Cenário 17 — Validação de Valor Zerado
+# Valida o estado inicial sem valor no campo monetário, o botão Continuar
+# desabilitado, a tentativa inócua de avanço e a permanência na tela de valor.
+# ==============================================================================
+
+# Passo 1: Inicialização dos seletores nos Page Objects
+- runFlow: ../../subflows/load-pages.yaml
+
+# Passo 2: Validação de pré-requisito
+- assertTrue: ${typeof output.home !== 'undefined' && typeof output.payment !== 'undefined'}
+
+# Passo 3: Navegação compartilhada até a tela de valor (com seleção prévia de produto)
+- runFlow:
+    file: ../../subflows/navigate-to-payment-value.yaml
+
+# Passo 4: Validação dos componentes essenciais e consistência de dados do posto
+- assertVisible: ${output.payment.amountPromptText}
+- assertVisible: ${output.payment.amountTitle}
+- assertVisible:
+    id: ${output.payment.amountGasStationName}
+- copyTextFrom:
+    id: ${output.payment.amountGasStationName}
+- runScript:
+    file: ../../utils/station-comparator.js
+    env:
+      ACTION: compare
+- assertTrue: ${output.stationMatch === true}
+
+# Validação do estado inicial do campo monetário zerado
+- assertVisible:
+    id: ${output.payment.amountInput}
+    text: '^R\$\s*0,00$'
+
+# Passo 5: Validação estrita do botão Continuar desabilitado para valor não preenchido
+- assertVisible:
+    id: ${output.payment.amountContinueButton}
+    enabled: false
+
+# Passo 6: Tentativa inócua de avançar com o valor não preenchido / zerado
+- tapOn:
+    id: ${output.payment.amountContinueButton}
+
+# Passo 7: Confirmação de permanência na tela de valor e bloqueio de avanço
+- assertVisible: ${output.payment.amountTitle}
+- assertVisible:
+    id: ${output.payment.amountInput}
+    text: '^R\$\s*0,00$'
+- assertVisible:
+    id: ${output.payment.amountContinueButton}
+    enabled: false
+- assertNotVisible:
+    id: ${output.payment.checkoutOrderSummary}

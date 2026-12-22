@@ -1,0 +1,83 @@
+appId: com.brapp.work
+tags:
+  - payment
+  - manual-payment
+  - requires-otp
+  - positive
+---
+# ==============================================================================
+# Cenário 29 — Cancelamento na Finalização de Pagamento (Checkout)
+# Valida o acionamento do botão Cancelar na tela de Checkout, confirmando
+# o descarte da transação, retorno à Home autenticada e ausência de cobrança.
+# ==============================================================================
+
+# Passo 1: Inicialização dos seletores nos Page Objects
+- runFlow: ../../subflows/load-pages.yaml
+
+# Passo 2: Validação de pré-requisito
+- assertTrue: ${typeof output.home !== 'undefined' && typeof output.payment !== 'undefined'}
+
+# Passo 3: Navegação compartilhada até a tela de valor
+- runFlow:
+    file: ../../subflows/navigate-to-payment-value.yaml
+
+# Passo 4: Seleção de valor válido e avanço para a tela de finalização de pagamento (Checkout)
+- tapOn:
+    id: ${output.payment.shortcutButton50}
+
+- tapOn:
+    id: ${output.payment.amountContinueButton}
+
+# Passo 5: Validação do resumo de compra no Checkout antes do cancelamento
+- runFlow:
+    file: ../../subflows/validate-manual-checkout-summary.yaml
+    env:
+      EXPECTED_AMOUNT_PATTERN: '^R\$\s*50,00$'
+
+# Passo 6: Validação do botão Cancelar no cabeçalho do Checkout
+- assertVisible:
+    id: ${output.payment.checkoutHeaderCancelButton}
+
+# Passo 7: Acionamento do botão Cancelar no cabeçalho do Checkout
+- tapOn:
+    id: ${output.payment.checkoutHeaderCancelButton}
+
+# Passo 8: Confirmação condicional do modal de cancelamento e retorno à Home autenticada
+- extendedWaitUntil:
+    visible: ${output.payment.checkoutCancelConfirmationTitle}
+    timeout: 15000
+
+- assertVisible: ${output.payment.checkoutCancelConfirmationTitle}
+
+- assertVisible: ${output.payment.checkoutCancelConfirmationNegativeButton}
+
+- assertVisible: ${output.payment.checkoutCancelConfirmationPositiveButton}
+
+- tapOn: ${output.payment.checkoutCancelConfirmationPositiveButton}
+
+- extendedWaitUntil:
+    notVisible: ${output.payment.checkoutCancelConfirmationTitle}
+    timeout: 15000
+
+- extendedWaitUntil:
+    visible:
+      id: ${output.home.homeHeaderContainer}
+    timeout: 20000
+
+- extendedWaitUntil:
+    visible:
+      id: ${output.home.authenticatedIndicator}
+    timeout: 15000
+
+# Passo 9: Validação dos componentes essenciais da Home autenticada
+- assertVisible:
+    id: ${output.home.authenticatedIndicator}
+- assertVisible:
+    id: ${output.home.homeHeaderContainer}
+- assertVisible:
+    id: ${output.payment.nearestGasStationContainer}
+
+# Passo 10: Validação negativa estrita: confirmar encerramento completo da tela de checkout
+- assertNotVisible:
+    id: ${output.payment.checkoutOrderSummary}
+- assertNotVisible: ${output.payment.checkoutTitle}

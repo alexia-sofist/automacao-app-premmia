@@ -1,0 +1,60 @@
+appId: com.brapp.work
+tags:
+  - payment
+  - manual-payment
+  - requires-otp
+  - negative
+---
+# ==============================================================================
+# Cenário 20 — Valor Imediatamente Acima do Limite Máximo Permitido
+# Valida a tentativa de avanço com o primeiro centavo acima do teto operacional
+# de R$ 6.000,00 (preenchimento de R$ 6.000,01), a exibição do modal de segurança
+# com título, mensagem e suporte específicos e a ausência de avanço indevido.
+# ==============================================================================
+
+# Passo 1: Inicialização dos seletores nos Page Objects
+- runFlow: ../../subflows/load-pages.yaml
+
+# Passo 2: Validação de pré-requisito
+- assertTrue: ${typeof output.home !== 'undefined' && typeof output.payment !== 'undefined'}
+
+# Passo 3: Navegação compartilhada até a tela de valor
+- runFlow:
+    file: ../../subflows/navigate-to-payment-value.yaml
+
+# Passo 4: Foco no campo monetário e inserção do primeiro centavo acima do teto (600001 -> R$ 6.000,01)
+- tapOn:
+    id: ${output.payment.amountInput}
+
+- inputText: "600001"
+
+# Passo 5: Blur obrigatório em área neutra e comprovação do valor preenchido no componente
+- tapOn:
+    id: ${output.payment.amountGasStationName}
+
+- assertVisible:
+    id: ${output.payment.amountInput}
+    text: '^R\$\s*6\.000,01$'
+
+# Passo 6: Acionamento do botão Continuar com valor acima do teto
+- tapOn:
+    id: ${output.payment.amountContinueButton}
+
+# Passo 7: Espera condicional pelo modal específico de limite excedido
+- extendedWaitUntil:
+    visible:
+      id: ${output.payment.securityModalConfirmButton}
+    timeout: 10000
+
+# Passo 8: Validação funcional completa dos componentes do modal de segurança
+- assertVisible:
+    id: ${output.payment.securityModalBackdrop}
+- assertVisible: ${output.payment.securityModalTitle}
+- assertVisible: ${output.payment.securityModalMessage}
+- assertVisible: ${output.payment.securityModalHelpCenter}
+- assertVisible:
+    id: ${output.payment.securityModalConfirmButton}
+
+# Passo 9: Validação negativa estrita: confirmar ausência de avanço à tela de checkout
+- assertNotVisible:
+    id: ${output.payment.checkoutOrderSummary}

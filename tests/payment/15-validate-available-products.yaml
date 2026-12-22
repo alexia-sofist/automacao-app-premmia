@@ -1,0 +1,59 @@
+appId: com.brapp.work
+tags:
+  - payment
+  - manual-payment
+  - requires-otp
+  - positive
+---
+# ==============================================================================
+# Cenário 15 — Apresentação dos Produtos Disponíveis
+# Valida acesso à jornada de pagamento a partir da Home, consistência do nome do
+# posto, apresentação dos produtos e estado estritamente desabilitado de Continuar.
+# ==============================================================================
+
+# Passo 1: Inicialização dos seletores mapeados em JavaScript nos Page Objects
+- runFlow: ../../subflows/load-pages.yaml
+
+# Passo 2: Validação mandatória de pré-requisito
+- assertTrue: ${typeof output.home !== 'undefined' && typeof output.payment !== 'undefined'}
+
+# Passo 3: Navegação compartilhada da Home até a seleção de produtos (com captura dinâmica do posto)
+- runFlow:
+    file: ../../subflows/navigate-to-payment-products.yaml
+
+# Passo 4: Validação funcional de presença dos componentes do cabeçalho e consistência de dados
+- assertVisible: ${output.payment.selectFuelPromptText}
+- assertVisible: ${output.payment.selectFuelTitle}
+- assertVisible:
+    id: ${output.payment.selectFuelGasStationName}
+- copyTextFrom:
+    id: ${output.payment.selectFuelGasStationName}
+- runScript:
+    file: ../../utils/station-comparator.js
+    env:
+      ACTION: compare
+- assertTrue: ${output.stationMatch === true}
+- assertVisible:
+    id: ${output.payment.selectFuelHeaderCancelButton}
+
+# Passo 5: Validação da existência de produto disponível na lista (container estrito)
+- assertVisible:
+    id: ${output.payment.selectFuelItemContainerPattern}
+    index: 0
+
+# Passo 6: Validação estrita de estado do botão Continuar desabilitado sem seleção
+- assertVisible:
+    id: ${output.payment.selectFuelContinueButton}
+    enabled: false
+
+# Passo 7: Tentativa inócua de avanço sem produto selecionado
+- tapOn:
+    id: ${output.payment.selectFuelContinueButton}
+
+# Passo 8: Confirmação de permanência na tela de seleção e bloqueio de avanço à tela de valor
+- assertVisible: ${output.payment.selectFuelTitle}
+- assertVisible:
+    id: ${output.payment.selectFuelContinueButton}
+    enabled: false
+- assertNotVisible:
+    id: ${output.payment.amountInput}

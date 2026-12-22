@@ -1,0 +1,84 @@
+appId: com.brapp.work
+tags:
+  - payment
+  - manual-payment
+  - requires-otp
+  - positive
+---
+# ==============================================================================
+# Cenário 19 — Preenchimento Manual, Blur e Máscara Monetária
+# Valida a digitação manual de valores, a perda de foco obrigatória (blur), a máscara
+# em Reais, a limpeza com desabilitação de Continuar e a reedição com nova habilitação.
+# ==============================================================================
+
+# Passo 1: Inicialização dos seletores nos Page Objects
+- runFlow: ../../subflows/load-pages.yaml
+
+# Passo 2: Validação de pré-requisito
+- assertTrue: ${typeof output.home !== 'undefined' && typeof output.payment !== 'undefined'}
+
+# Passo 3: Navegação compartilhada até a tela de valor
+- runFlow:
+    file: ../../subflows/navigate-to-payment-value.yaml
+
+# Passo 4: Foco no campo monetário e inserção manual de valor (5000 -> R$ 50,00)
+- tapOn:
+    id: ${output.payment.amountInput}
+
+- inputText: "5000"
+
+# Passo 5: Perda de foco obrigatória (blur) em área neutra e validação da formatação monetária
+- tapOn:
+    id: ${output.payment.amountGasStationName}
+
+- assertVisible:
+    id: ${output.payment.amountInput}
+    text: '^R\$\s*50,00$'
+
+# Passo 6: Confirmação da habilitação de Continuar com valor válido preenchido
+- assertVisible:
+    id: ${output.payment.amountContinueButton}
+    enabled: true
+
+# Passo 7: Limpeza do campo monetário
+- tapOn:
+    id: ${output.payment.amountInput}
+
+- eraseText: 10
+
+# Passo 8: Blur em área neutra e validação estrita do retorno ao estado monetário zerado
+- tapOn:
+    id: ${output.payment.amountGasStationName}
+
+- assertVisible:
+    id: ${output.payment.amountInput}
+    text: '^R\$\s*0,00$'
+
+- assertVisible:
+    id: ${output.payment.amountContinueButton}
+    enabled: false
+
+# Passo 9: Reedição com novo valor manual válido (2550 -> R$ 25,50)
+- tapOn:
+    id: ${output.payment.amountInput}
+
+- inputText: "2550"
+
+# Passo 10: Blur em área neutra e validação da nova máscara no componente
+- tapOn:
+    id: ${output.payment.amountGasStationName}
+
+- assertVisible:
+    id: ${output.payment.amountInput}
+    text: '^R\$\s*25,50$'
+
+# Passo 11: Confirmação da nova habilitação do botão Continuar
+- assertVisible:
+    id: ${output.payment.amountContinueButton}
+    enabled: true
+
+# Passo 12: Confirmação de permanência na tela de valor
+- assertVisible:
+    id: ${output.payment.amountInput}
+- assertNotVisible:
+    id: ${output.payment.checkoutOrderSummary}

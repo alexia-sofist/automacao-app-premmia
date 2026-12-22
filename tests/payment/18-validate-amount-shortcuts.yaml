@@ -1,0 +1,90 @@
+appId: com.brapp.work
+tags:
+  - payment
+  - manual-payment
+  - requires-otp
+  - positive
+---
+# ==============================================================================
+# Cenário 18 — Atalhos de Valores e Acumulação Progressiva
+# Valida a presença dos atalhos (+5, +10, +20, +50, +100), o incremento correto,
+# a formatação monetária e os valores intermediários acumulados no componente exato.
+# ==============================================================================
+
+# Passo 1: Inicialização dos seletores nos Page Objects
+- runFlow: ../../subflows/load-pages.yaml
+
+# Passo 2: Validação de pré-requisito
+- assertTrue: ${typeof output.home !== 'undefined' && typeof output.payment !== 'undefined'}
+
+# Passo 3: Navegação compartilhada até a tela de valor
+- runFlow:
+    file: ../../subflows/navigate-to-payment-value.yaml
+
+# Passo 4: Validação de presença de todos os cinco atalhos de valor mapeados
+- assertVisible:
+    id: ${output.payment.shortcutButton5}
+- assertVisible:
+    id: ${output.payment.shortcutButton10}
+- assertVisible:
+    id: ${output.payment.shortcutButton20}
+- assertVisible:
+    id: ${output.payment.shortcutButton50}
+- assertVisible:
+    id: ${output.payment.shortcutButton100}
+
+# Passo 5: Acionamento do atalho +5 e validação do valor acumulado no campo (R$ 5,00)
+- tapOn:
+    id: ${output.payment.shortcutButton5}
+
+- assertVisible:
+    id: ${output.payment.amountInput}
+    text: '^R\$\s*5,00$'
+
+# Passo 6: Confirmação da habilitação do botão Continuar após a primeira acumulação
+- assertVisible:
+    id: ${output.payment.amountContinueButton}
+    enabled: true
+
+# Passo 7: Acionamento do atalho +10 e validação da acumulação progressiva (R$ 15,00)
+- tapOn:
+    id: ${output.payment.shortcutButton10}
+
+- assertVisible:
+    id: ${output.payment.amountInput}
+    text: '^R\$\s*15,00$'
+
+# Passo 8: Acionamento do atalho +20 e validação da acumulação progressiva (R$ 35,00)
+- tapOn:
+    id: ${output.payment.shortcutButton20}
+
+- assertVisible:
+    id: ${output.payment.amountInput}
+    text: '^R\$\s*35,00$'
+
+# Passo 9: Acionamento do atalho +50 e validação da acumulação progressiva (R$ 85,00)
+- tapOn:
+    id: ${output.payment.shortcutButton50}
+
+- assertVisible:
+    id: ${output.payment.amountInput}
+    text: '^R\$\s*85,00$'
+
+# Passo 10: Acionamento do atalho +100 e validação da acumulação progressiva final (R$ 185,00)
+- tapOn:
+    id: ${output.payment.shortcutButton100}
+
+- assertVisible:
+    id: ${output.payment.amountInput}
+    text: '^R\$\s*185,00$'
+
+# Passo 11: Confirmação da manutenção do botão Continuar habilitado
+- assertVisible:
+    id: ${output.payment.amountContinueButton}
+    enabled: true
+
+# Passo 12: Validação de permanência na tela de valor durante a interação com atalhos
+- assertVisible:
+    id: ${output.payment.amountInput}
+- assertNotVisible:
+    id: ${output.payment.checkoutOrderSummary}

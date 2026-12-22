@@ -1,0 +1,48 @@
+appId: com.brapp.work
+tags:
+  - home
+  - geolocation
+  - requires-otp
+  - positive
+---
+# ==============================================================================
+# Cenário 30 — Validação de Usuário Distante dos Postos
+# Acessa Dev Menu > GPS, limpa a localização fake, retorna à Home e valida:
+# - Seção "Posto mais próximo de você"
+# - Botões "Ver mapa" e "Traçar rota"
+# - Ausência de botão de pagamento na seção do posto
+# - Presença do botão Pagar no menu inferior
+# ==============================================================================
+
+# Passo 1: Inicialização dos seletores nos Page Objects
+- runFlow: ../../subflows/load-pages.yaml
+
+# Passo 2: Validação mandatória de pré-requisito dos Page Objects carregados
+- assertTrue: ${typeof output.home !== 'undefined' && typeof output.payment !== 'undefined'}
+
+# Passo 3: Configuração da geolocalização no Dev Menu (limpar localização fake)
+- runFlow:
+    file: ../../subflows/configure-gps-location.yaml
+    env:
+      GPS_ACTION: CLEAR
+      GPS_LOCATION_NAME: ''
+
+# Passo 4: Validação do cabeçalho da seção de posto distante
+- extendedWaitUntil:
+    visible: ${output.home.nearestStationSectionTitle}
+    timeout: 15000
+
+- assertVisible: ${output.home.nearestStationSectionTitle}
+
+# Passo 5: Validação da presença dos botões "Ver mapa" e "Traçar rota"
+- assertVisible: ${output.home.seeMapButtonText}
+- assertVisible: ${output.home.routeButtonText}
+
+# Passo 6: Validação de ausência de pagamento na seção do posto
+- assertNotVisible:
+    id: ${output.payment.payAtStationButton}
+- assertNotVisible: ${output.home.payAtStationButtonText}
+
+# Passo 7: Validação da presença do botão Pagar no menu inferior
+- assertVisible:
+    id: ${output.home.bottomBarPayButton}

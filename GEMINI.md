@@ -118,6 +118,7 @@ Solicitar intervenção humana somente quando houver:
 - Não realizar verificações preventivas que não estejam relacionadas aos critérios de aceite.
 - Considerar as informações já confirmadas no contexto atual como referência, evitando novas consultas sem evidência de mudança.
 - Consolidar operações relacionadas quando isso reduzir chamadas sem ampliar permissões.
+- Agrupar validações técnicas em uma única execução para minimizar autorizações e intervenções humanas.
 - Respeitar as políticas persistentes de autorização previamente aprovadas.
 - Nunca criar, alterar ou ampliar permissões autonomamente.
 - Encerrar a implementação quando os critérios de aceite forem atendidos, sem iniciar investigações complementares.
@@ -159,6 +160,15 @@ Ao concluir cada implementação, apresentar um único relatório consolidado co
 - Riscos e pendências.
 - `git diff --stat` e identificação de novos arquivos.
 - Próximo passo recomendado.
+
+---
+
+## 9. Diretrizes de validação e qualidade
+
+- Toda criação ou alteração de YAML deve ser submetida ao `check-syntax` do Maestro antes da liberação para execução funcional.
+- Toda lógica JavaScript compartilhada deve ser centralizada, evitando duplicações desnecessárias.
+- As verificações técnicas devem ser agrupadas para reduzir interações e autorizações repetitivas.
+- Diferenciar obrigatoriamente: aprovação dos testes unitários, aprovação sintática dos YAMLs, validação das expressões JavaScript e aprovação funcional no dispositivo.
 
 ---
 
