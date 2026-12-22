@@ -3912,16 +3912,19 @@ describe('Evolução do Gerenciamento de Sessão — --reuse-session', () => {
     });
 
     // 5. Rejeição de cenário não elegível
-    it('5. deve rejeitar cenários não cadastrados para retomada (ex.: 24, 01, 12, 14)', async () => {
-      assert.strictEqual(isScenarioEligibleForResume('24'), false);
+    it('5. deve rejeitar cenários não cadastrados para retomada (ex.: 25, 01, 12, 14, 15, 16, 30)', async () => {
+      assert.strictEqual(isScenarioEligibleForResume('25'), false);
       assert.strictEqual(isScenarioEligibleForResume('01'), false);
       assert.strictEqual(isScenarioEligibleForResume('12'), false);
       assert.strictEqual(isScenarioEligibleForResume('14'), false);
+      assert.strictEqual(isScenarioEligibleForResume('15'), false);
+      assert.strictEqual(isScenarioEligibleForResume('16'), false);
+      assert.strictEqual(isScenarioEligibleForResume('30'), false);
 
       await assert.rejects(
         async () => {
           await runScenario({
-            target: '24',
+            target: '25',
             reuseSession: true,
             resume: true,
             projectRoot,
@@ -3931,7 +3934,7 @@ describe('Evolução do Gerenciamento de Sessão — --reuse-session', () => {
         (err: any) => {
           assert.ok(err instanceof ScenarioSelectionError);
           assert.strictEqual(err.code, 'INELIGIBLE_FOR_RESUME');
-          assert.ok(err.message.includes('24'));
+          assert.ok(err.message.includes('25'));
           return true;
         }
       );
@@ -3939,7 +3942,7 @@ describe('Evolução do Gerenciamento de Sessão — --reuse-session', () => {
       await assert.rejects(
         async () => {
           await runSuite({
-            target: '24',
+            target: '25',
             reuseSession: true,
             resume: true,
             projectRoot,
@@ -3949,7 +3952,7 @@ describe('Evolução do Gerenciamento de Sessão — --reuse-session', () => {
         (err: any) => {
           assert.ok(err instanceof ScenarioSelectionError);
           assert.strictEqual(err.code, 'INELIGIBLE_FOR_RESUME');
-          assert.ok(err.message.includes('24'));
+          assert.ok(err.message.includes('25'));
           return true;
         }
       );
@@ -4349,6 +4352,256 @@ describe('Evolução do Gerenciamento de Sessão — --reuse-session', () => {
         );
       } finally {
         console.log = originalLog;
+      }
+    });
+
+    // 13. Registro e elegibilidade dos novos contratos de retomada da jornada manual (Marco B.2)
+    it('13. deve registrar e validar os contratos de retomada de todos os 12 cenários elegíveis e rejeitar cenários inelegíveis', () => {
+      const eligibleIds = ['17', '18', '19', '20', '21', '22', '23', '24', '26', '27', '28', '29'];
+      const ineligibleIds = ['01', '02', '08', '12', '13', '14', '15', '16', '25', '30', '31', '32'];
+
+      for (const id of eligibleIds) {
+        assert.strictEqual(isScenarioEligibleForResume(id), true, `Cenário ${id} deve ser elegível para retomada`);
+        const contract = getResumeContract(id);
+        assert.ok(contract, `Contrato de retomada deve existir para cenário ${id}`);
+        assert.strictEqual(contract?.scenarioId, id);
+        assert.strictEqual(contract?.targetState, 'MANUAL_PRODUCTS_SELECTION');
+        assert.strictEqual(contract?.validationSubflow, 'subflows/validate-manual-products-ready.yaml');
+        assert.strictEqual(contract?.envVarName, 'RESUME_AT_PRODUCTS');
+        assert.strictEqual(contract?.description, 'Seleção de produtos da jornada manual');
+      }
+
+      for (const id of ineligibleIds) {
+        assert.strictEqual(isScenarioEligibleForResume(id), false, `Cenário ${id} não deve ser elegível para retomada`);
+        assert.strictEqual(getResumeContract(id), undefined, `Contrato de retomada não deve existir para cenário ${id}`);
+      }
+    });
+
+    // 14. Execução bem-sucedida de cenários recém-habilitados (cenários 24 e 29)
+    it('14. deve orquestrar a retomada bem-sucedida de cenários recém-habilitados (24 e 29) com pré-condição, RESUME_AT_PRODUCTS=true e sem autenticação/OTP/Home', async () => {
+      const testCases = [
+        { id: '24', expectedYaml: '24-validate-amount-at-maximum-limit.yaml' },
+        { id: '29', expectedYaml: '29-validate-checkout-cancellation.yaml' },
+      ];
+
+      for (const tc of testCases) {
+        let otpFetchCount = 0;
+        const capturedCommands: { yaml: string; args: readonly string[] }[] = [];
+        const mockSpawn = (_cmd: string, args: readonly string[]) => {
+          const yamlArg = args.find((a) => a.endsWith('.yaml')) || '';
+          capturedCommands.push({ yaml: path.basename(yamlArg), args });
+          return createMockChildProcess({ exitCode: 0, delayMs: 1 });
+        };
+
+        const mockFetch = async () => {
+          otpFetchCount++;
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ token: '123456' }),
+            text: async () => JSON.stringify({ token: '123456' }),
+          } as any;
+        };
+
+        const originalLog = console.log;
+        console.log = () => {};
+        try {
+          const result = await runScenario({
+            target: tc.id,
+            reuseSession: true,
+            resume: true,
+            projectRoot,
+            sessionId: `test_resume_success_${tc.id}`,
+            env: dummySuiteEnv,
+            spawnFn: mockSpawn as any,
+            fetchFn: mockFetch as any,
+            sessionState: { status: 'UNKNOWN' },
+          });
+
+          assert.strictEqual(result.status, 'PASS', `Cenário ${tc.id} deve ter status PASS`);
+          assert.strictEqual(result.exitCode, 0, `Cenário ${tc.id} deve ter exitCode 0`);
+          assert.strictEqual(result.executionMode, 'resume');
+          assert.strictEqual(result.resumeRequestedState, 'MANUAL_PRODUCTS_SELECTION');
+          assert.strictEqual(result.resumeState, 'MANUAL_PRODUCTS_SELECTION');
+          assert.strictEqual(result.sessionOrigin, 'OPERATOR_CONFIRMED');
+
+          // Comprova que foram executados exatamente 2 comandos:
+          // 1. Subflow de pré-condição validate-manual-products-ready.yaml
+          // 2. Cenário funcional
+          assert.strictEqual(capturedCommands.length, 2);
+          assert.strictEqual(capturedCommands[0].yaml, 'validate-manual-products-ready.yaml');
+          assert.ok(
+            capturedCommands[0].args.includes('RESUME_AT_PRODUCTS=true'),
+            'Subflow de pré-condição deve receber RESUME_AT_PRODUCTS=true'
+          );
+          assert.strictEqual(capturedCommands[1].yaml, tc.expectedYaml);
+          assert.ok(
+            capturedCommands[1].args.includes('RESUME_AT_PRODUCTS=true'),
+            'Cenário funcional deve receber RESUME_AT_PRODUCTS=true'
+          );
+
+          // Comprova ausência total de restabelecimento da Home e autenticação/OTP
+          const homeCommands = capturedCommands.filter((c) => c.yaml === 'establish-authenticated-home.yaml');
+          assert.strictEqual(homeCommands.length, 0, 'establish-authenticated-home.yaml não deve ser invocado');
+          assert.strictEqual(otpFetchCount, 0, 'Nenhuma consulta OTP deve ser realizada');
+
+          const forbiddenSubflows = [
+            'check-logged-out.yaml',
+            '12-validate-complete-login.yaml',
+            'complete-login-stage-b.yaml',
+            'configure-gps-location.yaml',
+          ];
+          for (const forbidden of forbiddenSubflows) {
+            assert.strictEqual(
+              capturedCommands.some((c) => c.yaml === forbidden),
+              false,
+              `${forbidden} não deve ser invocado no modo resume`
+            );
+          }
+        } finally {
+          console.log = originalLog;
+        }
+      }
+    });
+
+    // 15. Falha de pré-condição para cenário recém-habilitado (cenário 24)
+    it('15. deve interromper a execução do cenário recém-habilitado (24) quando a pré-condição falhar, sem fallback e sem executar o fluxo funcional', async () => {
+      const capturedCommands: { yaml: string }[] = [];
+      const mockSpawn = (_cmd: string, args: readonly string[]) => {
+        const yamlArg = args.find((a) => a.endsWith('.yaml')) || '';
+        capturedCommands.push({ yaml: path.basename(yamlArg) });
+        // Simula falha na verificação da tela de produtos
+        return createMockChildProcess({ exitCode: 1, delayMs: 1 });
+      };
+
+      const mockFetch = async () => {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ token: '123456' }),
+          text: async () => JSON.stringify({ token: '123456' }),
+        } as any;
+      };
+
+      const sessionState = { status: 'UNKNOWN' as const };
+      const originalLog = console.log;
+      console.log = () => {};
+      try {
+        const result = await runScenario({
+          target: '24',
+          reuseSession: true,
+          resume: true,
+          projectRoot,
+          sessionId: 'test_resume_precond_failed_24',
+          env: dummySuiteEnv,
+          spawnFn: mockSpawn as any,
+          fetchFn: mockFetch as any,
+          sessionState,
+        });
+
+        assert.strictEqual(result.status, 'FAIL');
+        assert.strictEqual(result.exitCode, 1);
+        assert.strictEqual(result.failureCategory, 'TECHNICAL_ERROR');
+        assert.strictEqual(result.sessionOrigin, 'OPERATOR_CONFIRMED');
+        assert.strictEqual(result.executionMode, 'resume');
+        assert.strictEqual(result.resumeRequestedState, 'MANUAL_PRODUCTS_SELECTION');
+        assert.strictEqual(result.resumeState, undefined, 'resumeState não deve ser preenchido quando a pré-condição falhar');
+
+        // Sessão marcada com trustLost para prevenir falsos positivos subsequentes
+        assert.strictEqual(sessionState.status, 'UNKNOWN');
+        assert.strictEqual((sessionState as any).trustLost, true);
+
+        // Apenas a pré-condição foi tentada; o cenário funcional 24 NÃO foi executado
+        assert.strictEqual(capturedCommands.length, 1);
+        assert.strictEqual(capturedCommands[0].yaml, 'validate-manual-products-ready.yaml');
+
+        assert.strictEqual(result.steps?.length, 2);
+        assert.strictEqual(result.steps?.[0].name, 'precondition_check');
+        assert.strictEqual(result.steps?.[0].status, 'FAILED');
+        assert.strictEqual(result.steps?.[0].failureCategory, 'TECHNICAL_ERROR');
+        assert.strictEqual(result.steps?.[1].name, 'scenario_execution');
+        assert.strictEqual(result.steps?.[1].status, 'NOT_RUN');
+      } finally {
+        console.log = originalLog;
+      }
+    });
+
+    // 16. Preservação da execução convencional de cenários recém-habilitados (cenários 24 e 29)
+    it('16. deve preservar a execução convencional de cenários recém-habilitados (24 e 29) sem acionar contrato de retomada e sem propagar RESUME_AT_PRODUCTS', async () => {
+      const testCases = [
+        { id: '24', expectedYaml: '24-validate-amount-at-maximum-limit.yaml' },
+        { id: '29', expectedYaml: '29-validate-checkout-cancellation.yaml' },
+      ];
+
+      for (const tc of testCases) {
+        const capturedCommands: { yaml: string; args: readonly string[] }[] = [];
+        const mockSpawn = (_cmd: string, args: readonly string[]) => {
+          const yamlArg = args.find((a) => a.endsWith('.yaml')) || '';
+          capturedCommands.push({ yaml: path.basename(yamlArg), args });
+          return createMockChildProcess({ exitCode: 0, delayMs: 1 });
+        };
+
+        const mockFetch = async () => {
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ token: '123456' }),
+            text: async () => JSON.stringify({ token: '123456' }),
+          } as any;
+        };
+
+        const originalLog = console.log;
+        console.log = () => {};
+        try {
+          // Execução convencional com --reuse-session (sem --resume)
+          const resultReuse = await runScenario({
+            target: tc.id,
+            reuseSession: true,
+            projectRoot,
+            sessionId: `test_conventional_reuse_${tc.id}`,
+            env: dummySuiteEnv,
+            spawnFn: mockSpawn as any,
+            fetchFn: mockFetch as any,
+            sessionState: { status: 'UNKNOWN' },
+          });
+
+          assert.strictEqual(resultReuse.status, 'PASS');
+          assert.strictEqual(resultReuse.executionMode, undefined);
+          assert.strictEqual(capturedCommands.length, 2);
+          assert.strictEqual(capturedCommands[0].yaml, 'establish-authenticated-home.yaml');
+          assert.strictEqual(capturedCommands[1].yaml, tc.expectedYaml);
+          assert.strictEqual(
+            capturedCommands[1].args.includes('RESUME_AT_PRODUCTS=true'),
+            false,
+            `Cenário ${tc.id} no modo convencional NÃO deve receber RESUME_AT_PRODUCTS=true`
+          );
+
+          // Execução convencional com --clear-state
+          capturedCommands.length = 0;
+          const resultClear = await runScenario({
+            target: tc.id,
+            clearState: true,
+            projectRoot,
+            sessionId: `test_conventional_clear_${tc.id}`,
+            env: dummySuiteEnv,
+            spawnFn: mockSpawn as any,
+            fetchFn: mockFetch as any,
+            sessionState: { status: 'UNKNOWN' },
+          });
+
+          assert.strictEqual(resultClear.status, 'PASS');
+          assert.strictEqual(resultClear.executionMode, undefined);
+          assert.ok(capturedCommands.length >= 1);
+          const lastCommand = capturedCommands[capturedCommands.length - 1];
+          assert.strictEqual(lastCommand.yaml, tc.expectedYaml);
+          assert.strictEqual(
+            lastCommand.args.includes('RESUME_AT_PRODUCTS=true'),
+            false,
+            `Cenário ${tc.id} com --clear-state NÃO deve receber RESUME_AT_PRODUCTS=true`
+          );
+        } finally {
+          console.log = originalLog;
+        }
       }
     });
   });

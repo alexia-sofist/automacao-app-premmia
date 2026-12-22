@@ -20,6 +20,8 @@ tags:
 # Passo 3: Navegação compartilhada até a tela de valor
 - runFlow:
     file: ../../subflows/navigate-to-payment-value.yaml
+    env:
+      RESUME_AT_PRODUCTS: "${typeof RESUME_AT_PRODUCTS !== 'undefined' && RESUME_AT_PRODUCTS === 'true' ? 'true' : 'false'}"
 
 # Passo 4: Foco no campo monetário e inserção manual de valor (5000 -> R$ 50,00)
 - tapOn:

@@ -20,6 +20,8 @@ tags:
 # Passo 3: Navegação compartilhada até a tela de valor (com seleção prévia de produto)
 - runFlow:
     file: ../../subflows/navigate-to-payment-value.yaml
+    env:
+      RESUME_AT_PRODUCTS: "${typeof RESUME_AT_PRODUCTS !== 'undefined' && RESUME_AT_PRODUCTS === 'true' ? 'true' : 'false'}"
 
 # Passo 4: Validação dos componentes essenciais e consistência de dados do posto
 - assertVisible: ${output.payment.amountPromptText}

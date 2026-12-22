@@ -17,18 +17,48 @@ export class ScenarioSelectionError extends Error {
 }
 
 /**
+ * Configuração base compartilhada para contratos de retomada na seleção de produtos da jornada manual.
+ */
+const MANUAL_PRODUCTS_SELECTION_BASE = {
+  targetState: 'MANUAL_PRODUCTS_SELECTION' as const,
+  description: 'Seleção de produtos da jornada manual',
+  validationSubflow: 'subflows/validate-manual-products-ready.yaml',
+  envVarName: 'RESUME_AT_PRODUCTS',
+};
+
+/**
+ * Lista explícita de identificadores de cenários elegíveis à retomada na seleção de produtos.
+ * Mapeia os cenários da jornada manual cujo fluxo inicializa na seleção de produtos sem comprometer o objetivo funcional.
+ * Não utiliza intervalos numéricos ou inferência por tags para garantir controle estrito de elegibilidade.
+ */
+const ELIGIBLE_MANUAL_PAYMENT_RESUME_IDS = [
+  '17',
+  '18',
+  '19',
+  '20',
+  '21',
+  '22',
+  '23',
+  '24',
+  '26',
+  '27',
+  '28',
+  '29',
+] as const;
+
+/**
  * Registro explícito e reutilizável de contratos de retomada (--resume) suportados.
  * Mapeia os cenários elegíveis, o estado inicial esperado, a descrição e o subflow de validação.
  */
-export const RESUME_CONTRACTS: Record<string, ResumeContract> = {
-  '22': {
-    scenarioId: '22',
-    targetState: 'MANUAL_PRODUCTS_SELECTION',
-    description: 'Seleção de produtos da jornada manual',
-    validationSubflow: 'subflows/validate-manual-products-ready.yaml',
-    envVarName: 'RESUME_AT_PRODUCTS',
-  },
-};
+export const RESUME_CONTRACTS: Record<string, ResumeContract> = Object.fromEntries(
+  ELIGIBLE_MANUAL_PAYMENT_RESUME_IDS.map((id) => [
+    id,
+    {
+      scenarioId: id,
+      ...MANUAL_PRODUCTS_SELECTION_BASE,
+    },
+  ])
+);
 
 /**
  * Obtém o contrato de retomada para um cenário com base em seu ID normalizado.
