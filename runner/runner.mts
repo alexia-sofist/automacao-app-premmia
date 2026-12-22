@@ -5,7 +5,14 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { validateScenarioTarget, findScenarioFile, resolveScenarioSelection, getAllScenarios, ScenarioSelectionError } from './scenario-selector.mts';
+import {
+  validateScenarioTarget,
+  findScenarioFile,
+  resolveScenarioSelection,
+  getAllScenarios,
+  ScenarioSelectionError,
+  isScenarioEligibleForSessionReuse,
+} from './scenario-selector.mts';
 import { runPreflight, PreflightError } from './preflight.mts';
 import { buildMaestroCommand, executeMaestro, MaestroExecutionError } from './maestro-process.mts';
 import { getAuthenticationOtpCode, OtpClientError } from './otp-client.mjs';
@@ -20,7 +27,10 @@ import type {
   RunSuiteResult,
   UnexecutedScenario,
   SessionState,
+  SessionOrigin,
 } from './types.mts';
+
+export { isScenarioEligibleForSessionReuse } from './scenario-selector.mts';
 
 /**
  * Gera o identificador único de sessão no formato yyyy-MM-dd_HHmmss_fff.
@@ -84,6 +94,22 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
     options.scenario ||
     findScenarioFile(validateScenarioTarget(options.target, Math.max(maxDiscovered, 14)), projectRoot);
 
+  // Validação antecipada da opção --reuse-session com --clear-state
+  if (options.reuseSession && options.clearState) {
+    throw new ScenarioSelectionError(
+      '[ERRO] Combinacao incompativel: a opcao --reuse-session nao pode ser utilizada juntamente com --clear-state.',
+      'INCOMPATIBLE_OPTIONS'
+    );
+  }
+
+  // Validação antecipada de compatibilidade do cenário com --reuse-session
+  if (options.reuseSession && !isScenarioEligibleForSessionReuse(scenario, projectRoot)) {
+    throw new ScenarioSelectionError(
+      `[ERRO] A opcao --reuse-session e incompativel com o cenario ${scenario.id} (${scenario.name}). Apenas cenarios que requerem sessao autenticada previa (pos-login) sao compativeis com a reutilizacao de sessao.`,
+      'INCOMPATIBLE_OPTIONS'
+    );
+  }
+
   // 2. Preflight e resolução de variáveis não sensíveis
   const preflight = runPreflight(scenario.filePath, env, options.clearState || false);
 
@@ -91,6 +117,8 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
   const sessionId = options.sessionId || generateSessionId();
   const sessionDir = options.sessionDir || path.resolve(projectRoot, 'artifacts', 'results', sessionId);
   fs.mkdirSync(sessionDir, { recursive: true });
+
+  const sessionState: SessionState = options.sessionState || { status: 'UNKNOWN' };
 
   // 4. Execução para cenários com autenticação completa via OTP (Cenário 12 e cenários com requires-otp)
   const isScenario12 = scenario.id === '12';
@@ -127,14 +155,224 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
       filePath: stageBFilePath,
     };
 
-    const isPostLogin = parseInt(scenario.id, 10) >= 13;
+    const isPostLogin = isScenarioEligibleForSessionReuse(scenario, projectRoot);
 
-    // Gerenciamento e reutilização de sessão autenticada para cenários pós-login (13 a 29)
+    // Gerenciamento e reutilização de sessão autenticada para cenários pós-login (13 a 32)
     if (isPostLogin && !options.clearState) {
-      let sessionState = options.sessionState;
+      let homeAlreadyEstablished = false;
+      const startTime = performance.now();
 
-      // Se não há estado comprovado, verifica o estado real no dispositivo
-      if (!sessionState || sessionState.status === 'UNKNOWN') {
+      // 1. Caso --reuse-session esteja habilitado e o estado seja inicial (UNKNOWN), sem perda prévia de confiança
+      if (
+        options.reuseSession &&
+        sessionState.status === 'UNKNOWN' &&
+        !sessionState.trustLost
+      ) {
+        // NÃO executa check-logged-out.yaml antes de tentar estabelecer a Home.
+        // Tenta estabelecer e validar a Home autenticada diretamente uma única vez.
+        console.log('');
+        console.log('============================================================');
+        console.log(`Cenário: ${String(scenario.name)}`);
+        console.log(`Sessão: ${String(sessionId)}`);
+        console.log('============================================================');
+        console.log('');
+        console.log(`[SESSÃO PREEXISTENTE] Sessão confirmada pela responsável pela execução.`);
+        console.log(`Estabelecendo Home como estado inicial (execução única)...`);
+
+        const establishHomeCommand = buildMaestroCommand({
+          scenario: {
+            id: 'establish-home',
+            name: 'establish-authenticated-home',
+            fileName: 'establish-authenticated-home.yaml',
+            filePath: path.resolve(projectRoot, 'subflows', 'establish-authenticated-home.yaml'),
+          },
+          reportPath: path.resolve(sessionDir, `report-${scenario.id}-establish-home.html`),
+          sessionDir,
+          extraArgs: ['-e', 'CLEAR_STATE=false'],
+          platform,
+          sourceEnv: env,
+          childEnv: {},
+        });
+
+        let homeExitCode = 1;
+        try {
+          homeExitCode = await executeMaestro(establishHomeCommand, options.spawnFn);
+        } catch (err) {
+          // Exceção de infraestrutura: preserva classificação e não executa check-logged-out como fallback
+          const durationMs = Math.round(performance.now() - startTime);
+          sessionState.status = 'UNKNOWN';
+          sessionState.provenByRunner = false;
+          sessionState.authenticatedCpf = undefined;
+          sessionState.origin = undefined;
+          sessionState.trustLost = true;
+
+          const errorResult: RunScenarioResult = {
+            scenario,
+            sessionId,
+            reportPath: scenarioReportPath,
+            sessionDir,
+            durationMs,
+            exitCode: 1,
+            status: 'ERROR',
+            failureCategory: 'TECHNICAL_ERROR',
+            steps: [
+              {
+                name: 'precondition_check',
+                description: 'Estabelecimento da Home como estado inicial',
+                status: 'FAILED',
+                exitCode: null,
+                failureCategory: 'TECHNICAL_ERROR',
+              },
+              {
+                name: 'scenario_execution',
+                description: 'Execução do fluxo funcional do cenário',
+                status: 'NOT_RUN',
+                exitCode: null,
+              },
+            ],
+          };
+          safeWriteReports(errorResult, sessionDir, options.skipWriteReports);
+          if (err && typeof err === 'object') {
+            (err as any).scenarioResult = errorResult;
+          }
+          throw err;
+        }
+
+        if (homeExitCode === 0) {
+          // Home confirmada: registra a origem da sessão como OPERATOR_CONFIRMED.
+          // Não atribui artificialmente provenByRunner: true nem copia o CPF do .env para authenticatedCpf.
+          sessionState.status = 'AUTHENTICATED';
+          sessionState.provenByRunner = false;
+          sessionState.authenticatedCpf = undefined;
+          sessionState.origin = 'OPERATOR_CONFIRMED';
+          homeAlreadyEstablished = true;
+          // Encaminha a execução diretamente para o mecanismo compartilhado existente
+        } else {
+          // Retorno não zero de uma execução funcional de preparação: verifica se o app se encontra deslogado
+          let isLoggedOut = false;
+          try {
+            const checkLoggedOutCommand = buildMaestroCommand({
+              scenario: {
+                id: 'check-logged-out',
+                name: 'check-logged-out',
+                fileName: 'check-logged-out.yaml',
+                filePath: path.resolve(projectRoot, 'subflows', 'check-logged-out.yaml'),
+              },
+              reportPath: path.resolve(sessionDir, `report-${scenario.id}-check-logged-out.html`),
+              sessionDir,
+              extraArgs: ['-e', 'CLEAR_STATE=false'],
+              platform,
+              sourceEnv: env,
+              childEnv: {},
+            });
+            const probeLoggedOutCode = await executeMaestro(checkLoggedOutCommand, options.spawnFn);
+            if (probeLoggedOutCode === 0) {
+              isLoggedOut = true;
+            }
+          } catch (err) {
+            // Exceção de infraestrutura durante a comprovação do estado deslogado
+            const durationMs = Math.round(performance.now() - startTime);
+            sessionState.status = 'UNKNOWN';
+            sessionState.provenByRunner = false;
+            sessionState.authenticatedCpf = undefined;
+            sessionState.origin = undefined;
+            sessionState.trustLost = true;
+
+            const errorResult: RunScenarioResult = {
+              scenario,
+              sessionId,
+              reportPath: scenarioReportPath,
+              sessionDir,
+              durationMs,
+              exitCode: 1,
+              status: 'ERROR',
+              failureCategory: 'TECHNICAL_ERROR',
+              steps: [
+                {
+                  name: 'precondition_check',
+                  description: 'Comprovação de estado deslogado',
+                  status: 'FAILED',
+                  exitCode: null,
+                  failureCategory: 'TECHNICAL_ERROR',
+                },
+                {
+                  name: 'scenario_execution',
+                  description: 'Execução do fluxo funcional do cenário',
+                  status: 'NOT_RUN',
+                  exitCode: null,
+                },
+              ],
+            };
+            safeWriteReports(errorResult, sessionDir, options.skipWriteReports);
+            if (err && typeof err === 'object') {
+              (err as any).scenarioResult = errorResult;
+            }
+            throw err;
+          }
+
+          if (isLoggedOut) {
+            console.log('');
+            console.log(`[SESSÃO DESLOGADA] Cenário ${scenario.id} — Aplicativo deslogado ou sessão expirada no dispositivo.`);
+            console.log('Executando fluxo de autenticação completa uma única vez...');
+            sessionState.status = 'LOGGED_OUT';
+            sessionState.authenticatedCpf = undefined;
+            sessionState.provenByRunner = false;
+            sessionState.origin = undefined;
+            // Prossegue para o fluxo de autenticação completa abaixo
+          } else {
+            // Estado desconhecido ou irrecuperável
+            const durationMs = Math.round(performance.now() - startTime);
+            console.log('');
+            console.log(`[FALHA DE PRÉ-CONDIÇÃO] Cenário ${scenario.id} — Não foi possível confirmar a Home nem comprovar o estado deslogado.`);
+            console.log('A sessão é desconhecida ou irrecuperável. Interrompendo execução para evitar falhas em cascata.');
+            console.log('------------------------------------------------------------');
+            console.log('Resultado: FAIL');
+            console.log(`Duração: ${durationMs}ms`);
+            console.log('Exit code: 1');
+            console.log('Categoria: TECHNICAL_ERROR');
+            console.log('============================================================');
+            console.log('');
+
+            sessionState.status = 'UNKNOWN';
+            sessionState.provenByRunner = false;
+            sessionState.authenticatedCpf = undefined;
+            sessionState.origin = undefined;
+            sessionState.trustLost = true;
+
+            const result: RunScenarioResult = {
+              scenario,
+              sessionId,
+              reportPath: scenarioReportPath,
+              sessionDir,
+              durationMs,
+              exitCode: 1,
+              status: 'FAIL',
+              failureCategory: 'TECHNICAL_ERROR',
+              steps: [
+                {
+                  name: 'precondition_check',
+                  description: 'Verificação de pré-condição da sessão',
+                  status: 'FAILED',
+                  exitCode: 1,
+                  failureCategory: 'TECHNICAL_ERROR',
+                },
+                {
+                  name: 'scenario_execution',
+                  description: 'Execução do fluxo funcional do cenário',
+                  status: 'NOT_RUN',
+                  exitCode: null,
+                },
+              ],
+            };
+            safeWriteReports(result, sessionDir, options.skipWriteReports);
+            return result;
+          }
+        }
+      }
+
+      // Se não há estado comprovado e reuseSession não foi ativado (ou a confiança foi perdida):
+      // Comportamento padrão: verifica o estado real no dispositivo via check-logged-out
+      if (sessionState.status === 'UNKNOWN') {
         if (options.probeSession !== false) {
           const checkLoggedOutCommand = buildMaestroCommand({
             scenario: {
@@ -154,31 +392,56 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
           try {
             const probeLoggedOutCode = await executeMaestro(checkLoggedOutCommand, options.spawnFn);
             if (probeLoggedOutCode === 0) {
-              sessionState = { status: 'LOGGED_OUT', provenByRunner: false };
-              if (options.sessionState) {
-                options.sessionState.status = 'LOGGED_OUT';
-                options.sessionState.authenticatedCpf = undefined;
-                options.sessionState.provenByRunner = false;
-              }
+              sessionState.status = 'LOGGED_OUT';
+              sessionState.authenticatedCpf = undefined;
+              sessionState.provenByRunner = false;
+              sessionState.origin = undefined;
             } else {
-              sessionState = { status: 'UNKNOWN', provenByRunner: false };
-              if (options.sessionState) {
-                options.sessionState.status = 'UNKNOWN';
-                options.sessionState.provenByRunner = false;
-              }
+              sessionState.status = 'UNKNOWN';
+              sessionState.provenByRunner = false;
             }
-          } catch {
-            sessionState = { status: 'UNKNOWN', provenByRunner: false };
-            if (options.sessionState) {
-              options.sessionState.status = 'UNKNOWN';
-              options.sessionState.provenByRunner = false;
+          } catch (err) {
+            sessionState.status = 'UNKNOWN';
+            sessionState.provenByRunner = false;
+            sessionState.origin = undefined;
+            sessionState.trustLost = true;
+            const durationMs = Math.round(performance.now() - startTime);
+            const errorResult: RunScenarioResult = {
+              scenario,
+              sessionId,
+              reportPath: scenarioReportPath,
+              sessionDir,
+              durationMs,
+              exitCode: 1,
+              status: 'ERROR',
+              failureCategory: 'TECHNICAL_ERROR',
+              steps: [
+                {
+                  name: 'precondition_check',
+                  description: 'Verificação de pré-condição da sessão via probe',
+                  status: 'FAILED',
+                  exitCode: null,
+                  failureCategory: 'TECHNICAL_ERROR',
+                },
+                {
+                  name: 'scenario_execution',
+                  description: 'Execução do fluxo funcional do cenário',
+                  status: 'NOT_RUN',
+                  exitCode: null,
+                },
+              ],
+            };
+            safeWriteReports(errorResult, sessionDir, options.skipWriteReports);
+            if (err && typeof err === 'object') {
+              (err as any).scenarioResult = errorResult;
             }
+            throw err;
           }
         }
       }
 
-      // 1. Estado desconhecido: falha de pré-condição imediata com diagnóstico claro
-      if (!sessionState || sessionState.status === 'UNKNOWN') {
+      // 2. Estado desconhecido: falha de pré-condição imediata com diagnóstico claro
+      if (sessionState.status === 'UNKNOWN') {
         const durationMs = 0;
         console.log('');
         console.log('============================================================');
@@ -226,15 +489,21 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
         return result;
       }
 
-      // 2. Estado autenticado: bloqueia se não for comprovado pelo Runner ou com identidade divergente
+      // 3. Estado autenticado: validação de confiança (Runner ou confirmação da responsável)
       if (sessionState.status === 'AUTHENTICATED') {
         const targetCpf = env.TEST_CPF || env.MAESTRO_TEST_CPF;
         const isProven = sessionState.provenByRunner === true;
         const isMatchingAccount = Boolean(
           sessionState.authenticatedCpf && targetCpf && sessionState.authenticatedCpf === targetCpf
         );
+        const isOperatorConfirmed =
+          sessionState.origin === 'OPERATOR_CONFIRMED' &&
+          options.reuseSession === true &&
+          !sessionState.trustLost;
 
-        if (!isProven || !isMatchingAccount) {
+        const isTrustedSession = (isProven && isMatchingAccount) || isOperatorConfirmed;
+
+        if (!isTrustedSession) {
           const durationMs = 0;
           console.log('');
           console.log('============================================================');
@@ -280,37 +549,82 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
           return result;
         }
 
-        console.log('');
-        console.log('============================================================');
-        console.log(`Cenário: ${String(scenario.name)}`);
-        console.log(`Sessão: ${String(sessionId)}`);
-        console.log('============================================================');
-        console.log('');
-        console.log(`[SESSÃO REUTILIZADA] Cenário ${scenario.id} — Reutilizando sessão autenticada comprovada pelo Runner.`);
-        console.log(`Restabelecendo Home como estado inicial (execução única)...`);
+        const activeOrigin: SessionOrigin = isOperatorConfirmed
+          ? 'OPERATOR_CONFIRMED'
+          : 'RUNNER_AUTHENTICATED';
 
-        const startTime = performance.now();
+        let homeExitCode = 0;
 
-        const establishHomeCommand = buildMaestroCommand({
-          scenario: {
-            id: 'establish-home',
-            name: 'establish-authenticated-home',
-            fileName: 'establish-authenticated-home.yaml',
-            filePath: path.resolve(projectRoot, 'subflows', 'establish-authenticated-home.yaml'),
-          },
-          reportPath: path.resolve(sessionDir, `report-${scenario.id}-establish-home.html`),
-          sessionDir,
-          extraArgs: ['-e', 'CLEAR_STATE=false'],
-          platform,
-          sourceEnv: env,
-          childEnv: {},
-        });
+        if (!homeAlreadyEstablished) {
+          console.log('');
+          console.log('============================================================');
+          console.log(`Cenário: ${String(scenario.name)}`);
+          console.log(`Sessão: ${String(sessionId)}`);
+          console.log('============================================================');
+          console.log('');
+          if (activeOrigin === 'OPERATOR_CONFIRMED') {
+            console.log(`[SESSÃO REUTILIZADA] Cenário ${scenario.id} — Sessão preexistente confirmada pela responsável.`);
+          } else {
+            console.log(`[SESSÃO REUTILIZADA] Cenário ${scenario.id} — Sessão autenticada e comprovada pelo Runner.`);
+          }
+          console.log(`Restabelecendo Home como estado inicial (execução única)...`);
 
-        let homeExitCode = 1;
-        try {
-          homeExitCode = await executeMaestro(establishHomeCommand, options.spawnFn);
-        } catch {
-          homeExitCode = 1;
+          const establishHomeCommand = buildMaestroCommand({
+            scenario: {
+              id: 'establish-home',
+              name: 'establish-authenticated-home',
+              fileName: 'establish-authenticated-home.yaml',
+              filePath: path.resolve(projectRoot, 'subflows', 'establish-authenticated-home.yaml'),
+            },
+            reportPath: path.resolve(sessionDir, `report-${scenario.id}-establish-home.html`),
+            sessionDir,
+            extraArgs: ['-e', 'CLEAR_STATE=false'],
+            platform,
+            sourceEnv: env,
+            childEnv: {},
+          });
+
+          try {
+            homeExitCode = await executeMaestro(establishHomeCommand, options.spawnFn);
+          } catch (err) {
+            const durationMs = Math.round(performance.now() - startTime);
+            sessionState.status = 'UNKNOWN';
+            sessionState.provenByRunner = false;
+            sessionState.origin = undefined;
+            sessionState.trustLost = true;
+
+            const errorResult: RunScenarioResult = {
+              scenario,
+              sessionId,
+              reportPath: scenarioReportPath,
+              sessionDir,
+              durationMs,
+              exitCode: 1,
+              status: 'ERROR',
+              failureCategory: 'TECHNICAL_ERROR',
+              sessionOrigin: activeOrigin,
+              steps: [
+                {
+                  name: 'precondition_check',
+                  description: 'Restabelecimento da Home como estado inicial',
+                  status: 'FAILED',
+                  exitCode: null,
+                  failureCategory: 'TECHNICAL_ERROR',
+                },
+                {
+                  name: 'scenario_execution',
+                  description: 'Execução do fluxo funcional do cenário',
+                  status: 'NOT_RUN',
+                  exitCode: null,
+                },
+              ],
+            };
+            safeWriteReports(errorResult, sessionDir, options.skipWriteReports);
+            if (err && typeof err === 'object') {
+              (err as any).scenarioResult = errorResult;
+            }
+            throw err;
+          }
         }
 
         if (homeExitCode !== 0) {
@@ -335,19 +649,53 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
             if (probeLoggedOutCode === 0) {
               sessionExpired = true;
             }
-          } catch {
-            sessionExpired = false;
+          } catch (err) {
+            const durationMs = Math.round(performance.now() - startTime);
+            sessionState.status = 'UNKNOWN';
+            sessionState.provenByRunner = false;
+            sessionState.origin = undefined;
+            sessionState.trustLost = true;
+
+            const errorResult: RunScenarioResult = {
+              scenario,
+              sessionId,
+              reportPath: scenarioReportPath,
+              sessionDir,
+              durationMs,
+              exitCode: 1,
+              status: 'ERROR',
+              failureCategory: 'TECHNICAL_ERROR',
+              steps: [
+                {
+                  name: 'precondition_check',
+                  description: 'Comprovação de estado deslogado após falha ao restabelecer a Home',
+                  status: 'FAILED',
+                  exitCode: null,
+                  failureCategory: 'TECHNICAL_ERROR',
+                },
+                {
+                  name: 'scenario_execution',
+                  description: 'Execução do fluxo funcional do cenário',
+                  status: 'NOT_RUN',
+                  exitCode: null,
+                },
+              ],
+            };
+            safeWriteReports(errorResult, sessionDir, options.skipWriteReports);
+            if (err && typeof err === 'object') {
+              (err as any).scenarioResult = errorResult;
+            }
+            throw err;
           }
 
           if (sessionExpired) {
             console.log('');
             console.log(`[SESSÃO EXPIRADA] Cenário ${scenario.id} — Sessão autenticada comprovadamente expirou no dispositivo.`);
             console.log('Executando fluxo de autenticação completa uma única vez...');
-            if (options.sessionState) {
-              options.sessionState.status = 'LOGGED_OUT';
-              options.sessionState.authenticatedCpf = undefined;
-              options.sessionState.provenByRunner = false;
-            }
+            sessionState.status = 'LOGGED_OUT';
+            sessionState.authenticatedCpf = undefined;
+            sessionState.provenByRunner = false;
+            sessionState.origin = undefined;
             // Não encerra com erro: prossegue para o fluxo de autenticação abaixo (Etapa A + OTP + Etapa B + Cenário)
           } else {
             const durationMs = Math.round(performance.now() - startTime);
@@ -362,11 +710,10 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
             console.log('============================================================');
             console.log('');
 
-            // Invalida o estado armazenado quando não for possível restabelecer a Home e não estiver comprovadamente deslogado
-            if (options.sessionState) {
-              options.sessionState.status = 'UNKNOWN';
-              options.sessionState.provenByRunner = false;
-            }
+            sessionState.status = 'UNKNOWN';
+            sessionState.provenByRunner = false;
+            sessionState.origin = undefined;
+            sessionState.trustLost = true;
 
             const result: RunScenarioResult = {
               scenario,
@@ -397,8 +744,12 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
             return result;
           }
         } else {
-          // homeExitCode === 0: Home restabelecida, executa cenário diretamente reutilizando a sessão
-          console.log(`Home restabelecida. Executando fluxo funcional do Cenário ${scenario.id}...`);
+          // homeExitCode === 0: Home confirmada ou restabelecida, executa cenário diretamente reutilizando a sessão
+          if (homeAlreadyEstablished) {
+            console.log(`Home confirmada. Executando fluxo funcional do Cenário ${scenario.id}...`);
+          } else {
+            console.log(`Home restabelecida. Executando fluxo funcional do Cenário ${scenario.id}...`);
+          }
 
           const scenarioCommand = buildMaestroCommand({
             scenario,
@@ -415,10 +766,11 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
             scenarioExitCode = await executeMaestro(scenarioCommand, options.spawnFn);
           } catch (err) {
             const durationMs = Math.round(performance.now() - startTime);
-            if (options.sessionState) {
-              options.sessionState.status = 'UNKNOWN';
-              options.sessionState.provenByRunner = false;
-            }
+            sessionState.status = 'UNKNOWN';
+            sessionState.provenByRunner = false;
+            sessionState.origin = undefined;
+            sessionState.trustLost = true;
+
             const errorResult: RunScenarioResult = {
               scenario,
               sessionId,
@@ -428,10 +780,14 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
               exitCode: 1,
               status: 'ERROR',
               failureCategory: 'TECHNICAL_ERROR',
+              sessionOrigin: activeOrigin,
               steps: [
                 {
                   name: 'session_reuse',
-                  description: 'Reutilização de sessão autenticada',
+                  description:
+                    activeOrigin === 'OPERATOR_CONFIRMED'
+                      ? 'Sessão confirmada pela responsável pela execução'
+                      : 'Sessão autenticada e comprovada pelo Runner',
                   status: 'PASSED',
                   exitCode: 0,
                 },
@@ -458,12 +814,11 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
 
           // Invalida o estado se for logout aprovado (Cenário 13).
           // Uma falha funcional em cenário de pagamento NÃO invalida automaticamente a sessão autenticada.
-          if (options.sessionState) {
-            if (scenario.id === '13' && isPassed) {
-              options.sessionState.status = 'LOGGED_OUT';
-              options.sessionState.authenticatedCpf = undefined;
-              options.sessionState.provenByRunner = false;
-            }
+          if (scenario.id === '13' && isPassed) {
+            sessionState.status = 'LOGGED_OUT';
+            sessionState.authenticatedCpf = undefined;
+            sessionState.provenByRunner = false;
+            sessionState.origin = undefined;
           }
 
           console.log('');
@@ -483,11 +838,15 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
             durationMs,
             exitCode: safeScenarioCode,
             status: resultStatus,
+            sessionOrigin: activeOrigin,
             ...(isPassed ? {} : { failureCategory: 'MAESTRO_EXECUTION_FAILURE' as const }),
             steps: [
               {
                 name: 'session_reuse',
-                description: 'Reutilização de sessão autenticada',
+                description:
+                  activeOrigin === 'OPERATOR_CONFIRMED'
+                    ? 'Sessão confirmada pela responsável pela execução'
+                    : 'Sessão autenticada e comprovada pelo Runner',
                 status: 'PASSED',
                 exitCode: 0,
               },
@@ -899,11 +1258,10 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
 
     // Para o Cenário 12, a conclusão com sucesso da Etapa B encerra o cenário
     if (isScenario12) {
-      if (options.sessionState) {
-        options.sessionState.status = 'AUTHENTICATED';
-        options.sessionState.authenticatedCpf = env.TEST_CPF || env.MAESTRO_TEST_CPF;
-        options.sessionState.provenByRunner = true;
-      }
+      sessionState.status = 'AUTHENTICATED';
+      sessionState.authenticatedCpf = env.TEST_CPF || env.MAESTRO_TEST_CPF;
+      sessionState.provenByRunner = true;
+      sessionState.origin = 'RUNNER_AUTHENTICATED';
       const durationMs = Math.round(performance.now() - startTime);
       console.log('');
       console.log('------------------------------------------------------------');
@@ -925,6 +1283,7 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
         durationMs,
         exitCode: 0,
         status: 'PASS',
+        sessionOrigin: 'RUNNER_AUTHENTICATED',
         steps: [
           {
             name: 'stage_a',
@@ -952,11 +1311,10 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
 
     // Para cenários que dependem de autenticação completa prévia (ex.: Cenários 13 e 14),
     // marca a sessão como autenticada antes de prosseguir
-    if (options.sessionState) {
-      options.sessionState.status = 'AUTHENTICATED';
-      options.sessionState.authenticatedCpf = env.TEST_CPF || env.MAESTRO_TEST_CPF;
-      options.sessionState.provenByRunner = true;
-    }
+    sessionState.status = 'AUTHENTICATED';
+    sessionState.authenticatedCpf = env.TEST_CPF || env.MAESTRO_TEST_CPF;
+    sessionState.provenByRunner = true;
+    sessionState.origin = 'RUNNER_AUTHENTICATED';
 
     console.log('');
     console.log(`Executando Cenário ${scenario.id} — Execução funcional: ${scenario.name}...`);
@@ -1028,9 +1386,11 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
     const resultStatus: ScenarioExecutionStatus = isPassed ? 'PASS' : 'FAIL';
 
     // Se for o Cenário 13 (logout) e foi aprovado, encerra a sessão
-    if (scenario.id === '13' && isPassed && options.sessionState) {
-      options.sessionState.status = 'LOGGED_OUT';
-      options.sessionState.authenticatedCpf = undefined;
+    if (scenario.id === '13' && isPassed) {
+      sessionState.status = 'LOGGED_OUT';
+      sessionState.authenticatedCpf = undefined;
+      sessionState.provenByRunner = false;
+      sessionState.origin = undefined;
     }
 
     console.log('');
@@ -1054,6 +1414,7 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
       durationMs,
       exitCode: safeScenarioCode,
       status: resultStatus,
+      sessionOrigin: 'RUNNER_AUTHENTICATED',
       ...(isPassed ? {} : { failureCategory: 'MAESTRO_EXECUTION_FAILURE' as const }),
       steps: [
         {
@@ -1176,6 +1537,10 @@ export const KNOWN_SAFE_DIAGNOSTIC_CODES = new Set<string>([
   'EMPTY_TAG',
   'MULTIPLE_TAGS_NOT_SUPPORTED',
   'EMPTY_SELECTION',
+  'EMPTY_IDS',
+  'EMPTY_ID_ELEMENT',
+  'DUPLICATE_SCENARIO_ID',
+  'MULTIPLE_IDS_NOT_SUPPORTED',
   'INCOMPATIBLE_OPTIONS',
   'TARGET_MISSING',
   'OUT_OF_RANGE',
@@ -1291,10 +1656,31 @@ export async function runSuite(options: RunSuiteOptions): Promise<RunSuiteResult
   const selection = resolveScenarioSelection({
     target: options.target,
     tag: options.tag,
+    ids: options.ids,
     projectRoot,
   });
 
-  const { scope, tag, scenarios } = selection;
+  const { scope, tag, ids, scenarios } = selection;
+
+  // Rejeição antecipada da combinação de --reuse-session com --clear-state
+  if (options.reuseSession && options.clearState) {
+    throw new ScenarioSelectionError(
+      '[ERRO] Combinacao incompativel: a opcao --reuse-session nao pode ser utilizada juntamente com --clear-state.',
+      'INCOMPATIBLE_OPTIONS'
+    );
+  }
+
+  // Rejeição antecipada de seleção contendo cenários incompatíveis com reutilização de sessão preexistente
+  if (options.reuseSession) {
+    const incompatibleScenarios = scenarios.filter((s) => !isScenarioEligibleForSessionReuse(s, projectRoot));
+    if (incompatibleScenarios.length > 0) {
+      const names = incompatibleScenarios.map((s) => `${s.id} (${s.name})`).join(', ');
+      throw new ScenarioSelectionError(
+        `[ERRO] A opcao --reuse-session e incompativel com os seguintes cenarios selecionados: ${names}. Apenas cenarios que requerem sessao autenticada previa (pos-login) sao compativeis com a reutilizacao de sessao.`,
+        'INCOMPATIBLE_OPTIONS'
+      );
+    }
+  }
 
   // 2. Identificador único de sessão e diretório de artefatos
   const sessionId = options.sessionId || generateSessionId();
@@ -1314,15 +1700,18 @@ export async function runSuite(options: RunSuiteOptions): Promise<RunSuiteResult
       ? 'Todos os cenários (all)'
       : scope === 'tag'
       ? `Por tag: '${tag}'`
+      : scope === 'ids'
+      ? `Seleção múltipla por ID: ${scenarios.map((s) => s.id).join(', ')}`
       : `Cenário individual: ${scenarios[0]?.id}`;
 
   console.log('');
   console.log('============================================================');
   console.log('Maestro Test Runner — Execução de Suíte Mobile');
-  console.log(`Sessão:     ${sessionId}`);
-  console.log(`Escopo:     ${scopeDescription}`);
-  console.log(`Cenários:   ${scenarios.length} selecionado(s) (${scenarios.map((s) => s.id).join(', ')})`);
-  console.log(`ClearState: ${options.clearState ? 'Sim (CLEAR_STATE=true)' : 'Não (CLEAR_STATE=false)'}`);
+  console.log(`Sessão:       ${sessionId}`);
+  console.log(`Escopo:       ${scopeDescription}`);
+  console.log(`Cenários:     ${scenarios.length} selecionado(s) (${scenarios.map((s) => s.id).join(', ')})`);
+  console.log(`ClearState:   ${options.clearState ? 'Sim (CLEAR_STATE=true)' : 'Não (CLEAR_STATE=false)'}`);
+  console.log(`ReuseSession: ${options.reuseSession ? 'Sim (--reuse-session)' : 'Não'}`);
   console.log('============================================================');
   console.log('');
 
@@ -1350,6 +1739,7 @@ export async function runSuite(options: RunSuiteOptions): Promise<RunSuiteResult
         target: scenario.id,
         scenario,
         clearState: options.clearState,
+        reuseSession: options.reuseSession,
         projectRoot,
         sessionId,
         sessionDir,
@@ -1461,6 +1851,7 @@ export async function runSuite(options: RunSuiteOptions): Promise<RunSuiteResult
     sessionId,
     scope,
     tag,
+    ids,
     selectedScenarios: scenarios,
     results,
     unexecutedScenarios,
@@ -1504,6 +1895,7 @@ export async function runSuite(options: RunSuiteOptions): Promise<RunSuiteResult
     sessionDir,
     scope,
     tag,
+    ids,
     selectedScenarios: scenarios,
     results,
     unexecutedScenarios,

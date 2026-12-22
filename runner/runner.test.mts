@@ -16,11 +16,13 @@ import {
   findScenarioFile,
   getAllScenarios,
   selectScenariosByTag,
+  selectScenariosByIds,
   resolveScenarioSelection,
   parseCliArgs,
   getKnownTags,
   extractTagsFromYaml,
   ScenarioSelectionError,
+  isScenarioEligibleForSessionReuse,
 } from './scenario-selector.mts';
 import {
   runPreflight,
@@ -2398,5 +2400,1300 @@ describe('Marco 05.2 — Orquestração de Suíte e Resiliência (runSuite)', ()
     assert.strictEqual(isFatalError({ code: 'ENOENT' }), true);
     assert.strictEqual(isFatalError({ code: 'PROCESS_ERROR' }), true);
     assert.strictEqual(isFatalError({ isRecoverable: true }), false);
+  });
+});
+
+const dummySuiteEnv = {
+  ...process.env,
+  TEST_CPF: '12345678901',
+  TEST_PASSWORD: '123456',
+  INVALID_SMS_CODE: '654321',
+  OTP_API_BASE_URL: 'https://api.example.com/signin-otp',
+};
+
+describe('Seleção de Múltiplos Cenários por ID (--ids)', () => {
+  it('deve selecionar múltiplos IDs válidos preservando a ordem informada (22, 24, 29 e 29, 22, 24)', () => {
+    // Ordem 22, 24, 29
+    const scenariosA = selectScenariosByIds('22,24,29', projectRoot);
+    assert.strictEqual(scenariosA.length, 3);
+    assert.deepStrictEqual(scenariosA.map((s) => s.id), ['22', '24', '29']);
+    assert.strictEqual(scenariosA[0].name, '22-validate-proceed-with-valid-amount');
+    assert.strictEqual(scenariosA[1].name, '24-validate-amount-at-maximum-limit');
+    assert.strictEqual(scenariosA[2].name, '29-validate-checkout-cancellation');
+
+    // Ordem invertida preservada 29, 22, 24
+    const scenariosB = selectScenariosByIds('29,22,24', projectRoot);
+    assert.strictEqual(scenariosB.length, 3);
+    assert.deepStrictEqual(scenariosB.map((s) => s.id), ['29', '22', '24']);
+
+    // Espaços ao redor dos IDs
+    const scenariosC = selectScenariosByIds('  22 ,  24 , 29  ', projectRoot);
+    assert.strictEqual(scenariosC.length, 3);
+    assert.deepStrictEqual(scenariosC.map((s) => s.id), ['22', '24', '29']);
+
+    // Normalização de IDs de dígito único ("2" -> "02")
+    const scenariosD = selectScenariosByIds('2, 5, 12', projectRoot);
+    assert.strictEqual(scenariosD.length, 3);
+    assert.deepStrictEqual(scenariosD.map((s) => s.id), ['02', '05', '12']);
+  });
+
+  it('deve rejeitar lista vazia e elementos vazios na opção --ids', () => {
+    // Lista vazia ou apenas espaços
+    for (const empty of ['', '   ']) {
+      assert.throws(
+        () => selectScenariosByIds(empty, projectRoot),
+        (err: any) => {
+          assert.ok(err instanceof ScenarioSelectionError);
+          assert.strictEqual(err.code, 'EMPTY_IDS');
+          return true;
+        }
+      );
+    }
+
+    // Elementos vazios entre vírgulas
+    for (const withEmptyEl of ['22,,29', '22, ,29', ',22,29', '22,29,']) {
+      assert.throws(
+        () => selectScenariosByIds(withEmptyEl, projectRoot),
+        (err: any) => {
+          assert.ok(err instanceof ScenarioSelectionError);
+          assert.strictEqual(err.code, 'EMPTY_ID_ELEMENT');
+          return true;
+        }
+      );
+    }
+  });
+
+  it('deve rejeitar IDs inexistentes, fora da faixa ou inválidos na opção --ids', () => {
+    // ID fora da faixa (99, 00)
+    assert.throws(
+      () => selectScenariosByIds('22,99', projectRoot),
+      (err: any) => {
+        assert.ok(err instanceof ScenarioSelectionError);
+        assert.strictEqual(err.code, 'OUT_OF_RANGE');
+        return true;
+      }
+    );
+
+    assert.throws(
+      () => selectScenariosByIds('00,24', projectRoot),
+      (err: any) => {
+        assert.ok(err instanceof ScenarioSelectionError);
+        assert.strictEqual(err.code, 'OUT_OF_RANGE');
+        return true;
+      }
+    );
+
+    // ID não numérico
+    assert.throws(
+      () => selectScenariosByIds('abc,24', projectRoot),
+      (err: any) => {
+        assert.ok(err instanceof ScenarioSelectionError);
+        assert.strictEqual(err.code, 'OUT_OF_RANGE');
+        return true;
+      }
+    );
+
+    // 'all' dentro de --ids
+    assert.throws(
+      () => selectScenariosByIds('22,all', projectRoot),
+      (err: any) => {
+        assert.ok(err instanceof ScenarioSelectionError);
+        assert.strictEqual(err.code, 'OUT_OF_RANGE');
+        return true;
+      }
+    );
+  });
+
+  it('deve rejeitar IDs duplicados, inclusive após normalização, na opção --ids', () => {
+    // Duplicata direta
+    assert.throws(
+      () => selectScenariosByIds('22,22', projectRoot),
+      (err: any) => {
+        assert.ok(err instanceof ScenarioSelectionError);
+        assert.strictEqual(err.code, 'DUPLICATE_SCENARIO_ID');
+        assert.ok(err.message.includes('22'));
+        return true;
+      }
+    );
+
+    // Duplicata após normalização (ex: "2" e "02")
+    assert.throws(
+      () => selectScenariosByIds('2,02', projectRoot),
+      (err: any) => {
+        assert.ok(err instanceof ScenarioSelectionError);
+        assert.strictEqual(err.code, 'DUPLICATE_SCENARIO_ID');
+        assert.ok(err.message.includes('02'));
+        return true;
+      }
+    );
+
+    // Duplicata com prefixo de nome de arquivo
+    assert.throws(
+      () => selectScenariosByIds('13,13-validate-successful-logout', projectRoot),
+      (err: any) => {
+        assert.ok(err instanceof ScenarioSelectionError);
+        assert.strictEqual(err.code, 'DUPLICATE_SCENARIO_ID');
+        return true;
+      }
+    );
+  });
+
+  it('deve interpretar argumentos CLI com --ids via parseCliArgs', () => {
+    // Formato com espaço
+    const cli1 = parseCliArgs(['--ids', '22,24,29']);
+    assert.strictEqual(cli1.ids, '22,24,29');
+    assert.strictEqual(cli1.target, undefined);
+    assert.strictEqual(cli1.tag, undefined);
+    assert.strictEqual(cli1.clearState, false);
+
+    // Com aspas e espaços ao redor dos IDs
+    const cli2 = parseCliArgs(['--ids', '22, 24, 29', '--clear-state']);
+    assert.strictEqual(cli2.ids, '22, 24, 29');
+    assert.strictEqual(cli2.clearState, true);
+
+    // Formato inline (--ids=...)
+    const cli3 = parseCliArgs(['--ids=22,24,29']);
+    assert.strictEqual(cli3.ids, '22,24,29');
+
+    // Variação -ids
+    const cli4 = parseCliArgs(['-ids', '22,24']);
+    assert.strictEqual(cli4.ids, '22,24');
+
+    // Rejeição de --ids sem valor
+    assert.throws(
+      () => parseCliArgs(['--ids']),
+      (err: any) => {
+        assert.ok(err instanceof ScenarioSelectionError);
+        assert.strictEqual(err.code, 'EMPTY_IDS');
+        return true;
+      }
+    );
+
+    // Rejeição de --ids com string vazia
+    assert.throws(
+      () => parseCliArgs(['--ids', '']),
+      (err: any) => {
+        assert.ok(err instanceof ScenarioSelectionError);
+        assert.strictEqual(err.code, 'EMPTY_IDS');
+        return true;
+      }
+    );
+
+    // Rejeição de --ids seguido de outra flag
+    assert.throws(
+      () => parseCliArgs(['--ids', '--clear-state']),
+      (err: any) => {
+        assert.ok(err instanceof ScenarioSelectionError);
+        assert.strictEqual(err.code, 'EMPTY_IDS');
+        return true;
+      }
+    );
+
+    // Rejeição de múltiplas opções --ids
+    assert.throws(
+      () => parseCliArgs(['--ids', '22', '--ids', '24']),
+      (err: any) => {
+        assert.ok(err instanceof ScenarioSelectionError);
+        assert.strictEqual(err.code, 'MULTIPLE_IDS_NOT_SUPPORTED');
+        return true;
+      }
+    );
+  });
+
+  it('deve rejeitar combinações conflitantes entre --ids, alvo individual, all e --tag', () => {
+    // --ids com --tag
+    assert.throws(
+      () => resolveScenarioSelection({ ids: '22,24', tag: 'payment', projectRoot }),
+      (err: any) => {
+        assert.ok(err instanceof ScenarioSelectionError);
+        assert.strictEqual(err.code, 'INCOMPATIBLE_OPTIONS');
+        return true;
+      }
+    );
+
+    // --ids com alvo individual
+    assert.throws(
+      () => resolveScenarioSelection({ target: '01', ids: '22,24', projectRoot }),
+      (err: any) => {
+        assert.ok(err instanceof ScenarioSelectionError);
+        assert.strictEqual(err.code, 'INCOMPATIBLE_OPTIONS');
+        return true;
+      }
+    );
+
+    // --ids com 'all'
+    assert.throws(
+      () => resolveScenarioSelection({ target: 'all', ids: '22,24', projectRoot }),
+      (err: any) => {
+        assert.ok(err instanceof ScenarioSelectionError);
+        assert.strictEqual(err.code, 'INCOMPATIBLE_OPTIONS');
+        return true;
+      }
+    );
+  });
+
+  it('deve preservar a seleção individual e por tag sem regressão', () => {
+    const singleSel = resolveScenarioSelection({ target: '02', projectRoot });
+    assert.strictEqual(singleSel.scope, 'single');
+    assert.strictEqual(singleSel.scenarios.length, 1);
+    assert.strictEqual(singleSel.scenarios[0].id, '02');
+
+    const allSel = resolveScenarioSelection({ target: 'all', projectRoot });
+    assert.strictEqual(allSel.scope, 'all');
+    assert.strictEqual(allSel.scenarios.length, 32);
+
+    const tagSel = resolveScenarioSelection({ tag: 'smoke', projectRoot });
+    assert.strictEqual(tagSel.scope, 'tag');
+    assert.strictEqual(tagSel.scenarios.length, 2);
+  });
+
+  it('deve executar suíte com --ids reutilizando o mecanismo existente e gerando relatórios consolidados', async () => {
+    const executedScenarios: string[] = [];
+    const mockSpawn = (_cmd: string, args: readonly string[]) => {
+      const yamlArg = args.find((a) => a.endsWith('.yaml'));
+      if (yamlArg) {
+        executedScenarios.push(path.basename(yamlArg));
+      }
+      return createMockChildProcess({ exitCode: 0, delayMs: 2 });
+    };
+
+    const mockFetch = createMockFetch('987654');
+    const sessionId = 'test_2026-12-11_120000_105';
+
+    const originalLog = console.log;
+    console.log = () => {};
+    try {
+      const suiteResult = await runSuite({
+        ids: '22,24,29',
+        projectRoot,
+        sessionId,
+        env: dummySuiteEnv,
+        spawnFn: mockSpawn as any,
+        fetchFn: mockFetch as any,
+      });
+
+      assert.strictEqual(suiteResult.scope, 'ids');
+      assert.strictEqual(suiteResult.status, 'PASS');
+      assert.strictEqual(suiteResult.exitCode, 0);
+      assert.strictEqual(suiteResult.results.length, 3);
+      assert.deepStrictEqual(suiteResult.results.map((r) => r.scenario.id), ['22', '24', '29']);
+      assert.strictEqual(suiteResult.unexecutedScenarios.length, 0);
+
+      // Verificação do contrato execution-summary.json
+      const summaryJsonContent = fs.readFileSync(suiteResult.executionSummaryPath, 'utf-8');
+      const parsedSummary = JSON.parse(summaryJsonContent);
+      const validated = validateExecutionSummary(parsedSummary);
+      assert.strictEqual(validated.totals.total, 3);
+      assert.strictEqual(validated.totals.passed, 3);
+      assert.strictEqual(validated.totals.failed, 0);
+      assert.strictEqual(validated.totals.errors, 0);
+
+      // Verificação de suite-summary.json
+      const suiteSummaryContent = fs.readFileSync(path.resolve(suiteResult.sessionDir, 'suite-summary.json'), 'utf-8');
+      const parsedSuite = JSON.parse(suiteSummaryContent);
+      assert.strictEqual(parsedSuite.scope, 'ids');
+      assert.strictEqual(parsedSuite.selectedScenarios.length, 3);
+      assert.deepStrictEqual(parsedSuite.selectedScenarios.map((s: any) => s.id), ['22', '24', '29']);
+      assert.ok(fs.existsSync(suiteResult.junitPath));
+    } finally {
+      console.log = originalLog;
+    }
+  });
+
+  it('deve ser compatível com --clear-state ao executar múltiplos IDs', async () => {
+    const clearStateByScenario = new Map<string, string>();
+    const mockSpawn = (_cmd: string, args: readonly string[]) => {
+      const yamlArg = args.find((a) => a.endsWith('.yaml'));
+      const clearStateArg = args.find((a) => a.startsWith('CLEAR_STATE='));
+      if (yamlArg && clearStateArg) {
+        clearStateByScenario.set(path.basename(yamlArg), clearStateArg);
+      }
+      return createMockChildProcess({ exitCode: 0, delayMs: 2 });
+    };
+
+    const mockFetch = createMockFetch('987654');
+    const sessionId = 'test_2026-12-11_120000_106';
+
+    const originalLog = console.log;
+    console.log = () => {};
+    try {
+      const suiteResult = await runSuite({
+        ids: '22,24',
+        clearState: true,
+        projectRoot,
+        sessionId,
+        env: dummySuiteEnv,
+        spawnFn: mockSpawn as any,
+        fetchFn: mockFetch as any,
+      });
+
+      assert.strictEqual(suiteResult.status, 'PASS');
+      assert.strictEqual(suiteResult.results.length, 2);
+      // Etapa A de autenticação do 22 recebe CLEAR_STATE=true
+      assert.strictEqual(clearStateByScenario.get('12-validate-complete-login.yaml'), 'CLEAR_STATE=true');
+      // Etapa B nunca executa ClearState
+      assert.strictEqual(clearStateByScenario.get('complete-login-stage-b.yaml'), 'CLEAR_STATE=false');
+    } finally {
+      console.log = originalLog;
+    }
+  });
+
+  it('deve realizar uma autenticação seguida de reutilização da sessão entre múltiplos IDs (22, 24, 29)', async () => {
+    const capturedCommands: { yaml: string }[] = [];
+    const mockSpawn = (_cmd: string, args: readonly string[]) => {
+      const yamlArg = args.find((a) => a.endsWith('.yaml')) || '';
+      capturedCommands.push({ yaml: path.basename(yamlArg) });
+      return createMockChildProcess({ exitCode: 0, delayMs: 2 });
+    };
+
+    let otpFetchCalls = 0;
+    const mockFetch = (async () => {
+      otpFetchCalls++;
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ token: '123456' }),
+        text: async () => JSON.stringify({ token: '123456' }),
+      } as any;
+    }) as typeof fetch;
+
+    const sessionId = 'test_2026-12-11_120000_107';
+    // Inicia com sessão LOGGED_OUT (dispositivo deslogado)
+    const sessionState = { status: 'LOGGED_OUT' as const };
+
+    const originalLog = console.log;
+    console.log = () => {};
+    try {
+      const suiteResult = await runSuite({
+        ids: '22,24,29',
+        projectRoot,
+        sessionId,
+        env: dummySuiteEnv,
+        spawnFn: mockSpawn as any,
+        fetchFn: mockFetch as any,
+        sessionState,
+      });
+
+      assert.strictEqual(suiteResult.status, 'PASS');
+      assert.strictEqual(suiteResult.results.length, 3);
+
+      // Cenário 22 autenticou completamente (Etapa A + OTP + Etapa B + Cenário 22)
+      const res22 = suiteResult.results[0];
+      assert.strictEqual(res22.scenario.id, '22');
+      assert.strictEqual(res22.status, 'PASS');
+      assert.strictEqual(res22.steps?.length, 4);
+
+      // OTP foi chamado EXATAMENTE UMA VEZ na sessão inteira
+      assert.strictEqual(otpFetchCalls, 1);
+
+      // Cenário 24 reutilizou a sessão autenticada (session_reuse + scenario_execution)
+      const res24 = suiteResult.results[1];
+      assert.strictEqual(res24.scenario.id, '24');
+      assert.strictEqual(res24.status, 'PASS');
+      assert.strictEqual(res24.steps?.length, 2);
+      assert.strictEqual(res24.steps?.[0].name, 'session_reuse');
+      assert.strictEqual(res24.steps?.[0].status, 'PASSED');
+      assert.strictEqual(res24.steps?.[1].name, 'scenario_execution');
+      assert.strictEqual(res24.steps?.[1].status, 'PASSED');
+
+      // Cenário 29 reutilizou a sessão autenticada
+      const res29 = suiteResult.results[2];
+      assert.strictEqual(res29.scenario.id, '29');
+      assert.strictEqual(res29.status, 'PASS');
+      assert.strictEqual(res29.steps?.length, 2);
+      assert.strictEqual(res29.steps?.[0].name, 'session_reuse');
+      assert.strictEqual(res29.steps?.[0].status, 'PASSED');
+      assert.strictEqual(res29.steps?.[1].name, 'scenario_execution');
+      assert.strictEqual(res29.steps?.[1].status, 'PASSED');
+
+      // OTP NÃO foi chamado novamente
+      assert.strictEqual(otpFetchCalls, 1);
+
+      // O estado da sessão ao final permanece AUTHENTICATED e comprovado
+      assert.strictEqual(sessionState.status, 'AUTHENTICATED');
+    } finally {
+      console.log = originalLog;
+    }
+  });
+});
+
+describe('Evolução do Gerenciamento de Sessão — --reuse-session', () => {
+  // Critério 1: Reconhecimento da opção --reuse-session na CLI
+  describe('1. Reconhecimento da opção --reuse-session na CLI', () => {
+    it('deve reconhecer --reuse-session em execução individual', () => {
+      const parsed = parseCliArgs(['22', '--reuse-session']);
+      assert.strictEqual(parsed.target, '22');
+      assert.strictEqual(parsed.reuseSession, true);
+      assert.strictEqual(parsed.clearState, false);
+    });
+
+    it('deve reconhecer aliases -reuse-session e -ReuseSession com --ids e --tag', () => {
+      const parsedIds = parseCliArgs(['--ids', '22,24', '-reuse-session']);
+      assert.strictEqual(parsedIds.ids, '22,24');
+      assert.strictEqual(parsedIds.reuseSession, true);
+
+      const parsedTag = parseCliArgs(['--tag', 'manual-payment', '-ReuseSession']);
+      assert.strictEqual(parsedTag.tag, 'manual-payment');
+      assert.strictEqual(parsedTag.reuseSession, true);
+    });
+
+    it('deve manter reuseSession: false quando a flag não for informada', () => {
+      const parsed = parseCliArgs(['22']);
+      assert.strictEqual(parsed.target, '22');
+      assert.strictEqual(parsed.reuseSession, false);
+    });
+  });
+
+  // Critério 2: Compatibilidade com execução individual, tags e múltiplos IDs
+  describe('2. Compatibilidade com execução individual, tags e múltiplos IDs', () => {
+    it('deve ser compatível com execução individual de cenário elegível', () => {
+      const selection = resolveScenarioSelection({ target: '22', projectRoot });
+      assert.strictEqual(selection.scope, 'single');
+      assert.strictEqual(selection.scenarios.length, 1);
+      assert.strictEqual(isScenarioEligibleForSessionReuse(selection.scenarios[0]), true);
+    });
+
+    it('deve ser compatível com seleção múltipla por --ids de cenários elegíveis', () => {
+      const selection = resolveScenarioSelection({ ids: '22,24,29', projectRoot });
+      assert.strictEqual(selection.scope, 'ids');
+      assert.strictEqual(selection.scenarios.length, 3);
+      for (const sc of selection.scenarios) {
+        assert.strictEqual(isScenarioEligibleForSessionReuse(sc), true);
+      }
+    });
+
+    it('deve ser compatível com seleção por --tag de cenários elegíveis', () => {
+      const selection = resolveScenarioSelection({ tag: 'manual-payment', projectRoot });
+      assert.strictEqual(selection.scope, 'tag');
+      assert.ok(selection.scenarios.length > 0);
+      for (const sc of selection.scenarios) {
+        assert.strictEqual(isScenarioEligibleForSessionReuse(sc), true);
+      }
+    });
+  });
+
+  // Critério 3: Rejeição de combinação com --clear-state
+  describe('3. Rejeição de combinação com --clear-state', () => {
+    it('deve rejeitar antecipadamente --reuse-session com --clear-state na CLI', () => {
+      assert.throws(
+        () => parseCliArgs(['22', '--clear-state', '--reuse-session']),
+        (err: any) => {
+          assert.ok(err instanceof ScenarioSelectionError);
+          assert.strictEqual(err.code, 'INCOMPATIBLE_OPTIONS');
+          assert.ok(err.message.includes('--reuse-session'));
+          assert.ok(err.message.includes('--clear-state'));
+          return true;
+        }
+      );
+    });
+
+    it('deve rejeitar antecipadamente combinação em runSuite', async () => {
+      await assert.rejects(
+        async () => {
+          await runSuite({
+            target: '22',
+            clearState: true,
+            reuseSession: true,
+            projectRoot,
+          });
+        },
+        (err: any) => {
+          assert.ok(err instanceof ScenarioSelectionError);
+          assert.strictEqual(err.code, 'INCOMPATIBLE_OPTIONS');
+          return true;
+        }
+      );
+    });
+
+    it('deve rejeitar antecipadamente combinação em runScenario', async () => {
+      await assert.rejects(
+        async () => {
+          await runScenario({
+            target: '22',
+            clearState: true,
+            reuseSession: true,
+            projectRoot,
+          });
+        },
+        (err: any) => {
+          assert.ok(err instanceof ScenarioSelectionError);
+          assert.strictEqual(err.code, 'INCOMPATIBLE_OPTIONS');
+          return true;
+        }
+      );
+    });
+  });
+
+  // Critério 4: Rejeição de seleção que contenha cenários incompatíveis
+  describe('4. Rejeição de seleção que contenha cenários incompatíveis', () => {
+    it('deve rejeitar execução individual de cenário incompatível (ex.: 02)', async () => {
+      await assert.rejects(
+        async () => {
+          await runSuite({
+            target: '02',
+            reuseSession: true,
+            projectRoot,
+          });
+        },
+        (err: any) => {
+          assert.ok(err instanceof ScenarioSelectionError);
+          assert.strictEqual(err.code, 'INCOMPATIBLE_OPTIONS');
+          assert.ok(err.message.includes('02'));
+          return true;
+        }
+      );
+    });
+
+    it('deve rejeitar seleção por múltiplos IDs que contenha cenário incompatível (ex.: 02,22)', async () => {
+      await assert.rejects(
+        async () => {
+          await runSuite({
+            ids: '02,22',
+            reuseSession: true,
+            projectRoot,
+          });
+        },
+        (err: any) => {
+          assert.ok(err instanceof ScenarioSelectionError);
+          assert.strictEqual(err.code, 'INCOMPATIBLE_OPTIONS');
+          assert.ok(err.message.includes('02'));
+          return true;
+        }
+      );
+    });
+
+    it('deve rejeitar Cenário 12 (login completo) como incompatível com --reuse-session', async () => {
+      await assert.rejects(
+        async () => {
+          await runSuite({
+            target: '12',
+            reuseSession: true,
+            projectRoot,
+          });
+        },
+        (err: any) => {
+          assert.ok(err instanceof ScenarioSelectionError);
+          assert.strictEqual(err.code, 'INCOMPATIBLE_OPTIONS');
+          assert.ok(err.message.includes('12'));
+          return true;
+        }
+      );
+    });
+
+    it('deve classificar corretamente a elegibilidade via isScenarioEligibleForSessionReuse', () => {
+      const sc01 = { id: '01', name: '01-validate-cpf-screen', fileName: '01.yaml', filePath: '' };
+      const sc12 = { id: '12', name: '12-validate-complete-login', fileName: '12.yaml', filePath: '' };
+      const sc13 = { id: '13', name: '13-validate-successful-logout', fileName: '13.yaml', filePath: '' };
+      const sc22 = { id: '22', name: '22-validate-proceed-with-valid-amount', fileName: '22.yaml', filePath: '' };
+
+      assert.strictEqual(isScenarioEligibleForSessionReuse(sc01), false);
+      assert.strictEqual(isScenarioEligibleForSessionReuse(sc12), false);
+      assert.strictEqual(isScenarioEligibleForSessionReuse(sc13), true);
+      assert.strictEqual(isScenarioEligibleForSessionReuse(sc22), true);
+    });
+  });
+
+  // Critério 5: Sessão preexistente válida, sem autenticação ou consulta de OTP
+  describe('5. Sessão preexistente válida, sem autenticação ou consulta de OTP', () => {
+    it('deve estabelecer Home e executar cenário sem Etapa A, OTP ou Etapa B', async () => {
+      const capturedCommands: { yaml: string }[] = [];
+      let otpFetchCount = 0;
+
+      const mockSpawn = (_cmd: string, args: readonly string[]) => {
+        const yamlArg = args.find((a) => a.endsWith('.yaml')) || '';
+        capturedCommands.push({ yaml: path.basename(yamlArg) });
+        return createMockChildProcess({ exitCode: 0, delayMs: 2 });
+      };
+
+      const mockFetch = async () => {
+        otpFetchCount++;
+        return { ok: true, json: async () => ({ code: '123456' }) } as any;
+      };
+
+      const sessionState = { status: 'UNKNOWN' as const };
+      const originalLog = console.log;
+      console.log = () => {};
+
+      try {
+        const result = await runScenario({
+          target: '22',
+          reuseSession: true,
+          projectRoot,
+          sessionId: 'test_reuse_preexisting_single',
+          env: dummySuiteEnv,
+          spawnFn: mockSpawn as any,
+          fetchFn: mockFetch as any,
+          sessionState,
+        });
+
+        assert.strictEqual(result.status, 'PASS');
+        assert.strictEqual(result.exitCode, 0);
+        assert.strictEqual(result.sessionOrigin, 'OPERATOR_CONFIRMED');
+
+        // Etapas: exatamente session_reuse e scenario_execution
+        assert.strictEqual(result.steps?.length, 2);
+        assert.strictEqual(result.steps?.[0].name, 'session_reuse');
+        assert.strictEqual(result.steps?.[0].status, 'PASSED');
+        assert.strictEqual(result.steps?.[1].name, 'scenario_execution');
+        assert.strictEqual(result.steps?.[1].status, 'PASSED');
+
+        // Validação da ordem e quantidade de comandos executados
+        assert.strictEqual(capturedCommands.length, 2);
+        assert.strictEqual(capturedCommands[0].yaml, 'establish-authenticated-home.yaml');
+        assert.strictEqual(capturedCommands[1].yaml, '22-validate-proceed-with-valid-amount.yaml');
+
+        // NENHUMA etapa de autenticação ou verificação deslogada deve ser executada
+        assert.strictEqual(otpFetchCount, 0);
+        assert.ok(!capturedCommands.some((c) => c.yaml === 'check-logged-out.yaml'));
+        assert.ok(!capturedCommands.some((c) => c.yaml === '12-validate-complete-login.yaml'));
+        assert.ok(!capturedCommands.some((c) => c.yaml === 'complete-login-stage-b.yaml'));
+
+        // Contrato de segurança da sessão preexistente
+        assert.strictEqual(sessionState.status, 'AUTHENTICATED');
+        assert.strictEqual(sessionState.origin, 'OPERATOR_CONFIRMED');
+        assert.strictEqual(sessionState.provenByRunner, false);
+        assert.strictEqual(sessionState.authenticatedCpf, undefined);
+      } finally {
+        console.log = originalLog;
+      }
+    });
+  });
+
+  // Critério 6: Reutilização da sessão preexistente entre múltiplos cenários
+  describe('6. Reutilização da sessão preexistente entre múltiplos cenários', () => {
+    it('deve reutilizar sessão confirmada entre múltiplos IDs (22, 24, 29) sem chamar OTP', async () => {
+      const capturedCommands: { yaml: string }[] = [];
+      let otpFetchCount = 0;
+
+      const mockSpawn = (_cmd: string, args: readonly string[]) => {
+        const yamlArg = args.find((a) => a.endsWith('.yaml')) || '';
+        capturedCommands.push({ yaml: path.basename(yamlArg) });
+        return createMockChildProcess({ exitCode: 0, delayMs: 2 });
+      };
+
+      const mockFetch = async () => {
+        otpFetchCount++;
+        return { ok: true, json: async () => ({ code: '123456' }) } as any;
+      };
+
+      const sessionState = { status: 'UNKNOWN' as const };
+      const originalLog = console.log;
+      console.log = () => {};
+
+      try {
+        const suiteResult = await runSuite({
+          ids: '22,24,29',
+          reuseSession: true,
+          projectRoot,
+          sessionId: 'test_reuse_preexisting_multi',
+          env: dummySuiteEnv,
+          spawnFn: mockSpawn as any,
+          fetchFn: mockFetch as any,
+          sessionState,
+        });
+
+        assert.strictEqual(suiteResult.status, 'PASS');
+        assert.strictEqual(suiteResult.results.length, 3);
+        assert.strictEqual(otpFetchCount, 0);
+
+        // Cada cenário executa establish-authenticated-home e seu fluxo funcional
+        assert.strictEqual(capturedCommands.length, 6);
+        assert.strictEqual(capturedCommands[0].yaml, 'establish-authenticated-home.yaml');
+        assert.strictEqual(capturedCommands[1].yaml, '22-validate-proceed-with-valid-amount.yaml');
+        assert.strictEqual(capturedCommands[2].yaml, 'establish-authenticated-home.yaml');
+        assert.strictEqual(capturedCommands[3].yaml, '24-validate-amount-at-maximum-limit.yaml');
+        assert.strictEqual(capturedCommands[4].yaml, 'establish-authenticated-home.yaml');
+        assert.strictEqual(capturedCommands[5].yaml, '29-validate-checkout-cancellation.yaml');
+
+        // Todos os resultados mantêm a origem OPERATOR_CONFIRMED
+        for (const res of suiteResult.results) {
+          assert.strictEqual(res.status, 'PASS');
+          assert.strictEqual(res.sessionOrigin, 'OPERATOR_CONFIRMED');
+          assert.strictEqual(res.steps?.length, 2);
+          assert.strictEqual(res.steps?.[0].name, 'session_reuse');
+          assert.strictEqual(res.steps?.[1].name, 'scenario_execution');
+        }
+
+        // Estado final
+        assert.strictEqual(sessionState.status, 'AUTHENTICATED');
+        assert.strictEqual(sessionState.origin, 'OPERATOR_CONFIRMED');
+        assert.strictEqual(sessionState.provenByRunner, false);
+      } finally {
+        console.log = originalLog;
+      }
+    });
+  });
+
+  // Critério 7: Aplicativo deslogado, realizando uma única autenticação antes da reutilização
+  describe('7. Aplicativo deslogado, realizando uma única autenticação antes da reutilização', () => {
+    it('deve autenticar uma única vez após comprovar estado deslogado e reutilizar nos subsequentes', async () => {
+      const capturedCommands: { yaml: string }[] = [];
+      let otpFetchCount = 0;
+
+      const mockSpawn = (_cmd: string, args: readonly string[]) => {
+        const yamlArg = args.find((a) => a.endsWith('.yaml')) || '';
+        const base = path.basename(yamlArg);
+        capturedCommands.push({ yaml: base });
+
+        // A primeira tentativa de establish-home falha (app está deslogado)
+        if (base === 'establish-authenticated-home.yaml' && capturedCommands.length === 1) {
+          return createMockChildProcess({ exitCode: 1, delayMs: 2 });
+        }
+        // check-logged-out confirma que está deslogado (exitCode 0)
+        return createMockChildProcess({ exitCode: 0, delayMs: 2 });
+      };
+
+      const mockFetch = async () => {
+        otpFetchCount++;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ token: '654321' }),
+          text: async () => JSON.stringify({ token: '654321' }),
+        } as any;
+      };
+
+      const sessionState = { status: 'UNKNOWN' as const };
+      const originalLog = console.log;
+      console.log = () => {};
+
+      try {
+        const suiteResult = await runSuite({
+          ids: '22,24',
+          reuseSession: true,
+          projectRoot,
+          sessionId: 'test_reuse_logged_out_fallback',
+          env: dummySuiteEnv,
+          spawnFn: mockSpawn as any,
+          fetchFn: mockFetch as any,
+          sessionState,
+        });
+
+        assert.strictEqual(suiteResult.status, 'PASS');
+        assert.strictEqual(suiteResult.results.length, 2);
+
+        // OTP chamado exatamente uma vez na sessão inteira
+        assert.strictEqual(otpFetchCount, 1);
+
+        // Primeiro cenário fez autenticação completa (4 etapas)
+        const res22 = suiteResult.results[0];
+        assert.strictEqual(res22.scenario.id, '22');
+        assert.strictEqual(res22.status, 'PASS');
+        assert.strictEqual(res22.steps?.length, 4);
+        assert.strictEqual(res22.sessionOrigin, 'RUNNER_AUTHENTICATED');
+
+        // Segundo cenário reutilizou a sessão autenticada pelo Runner
+        const res24 = suiteResult.results[1];
+        assert.strictEqual(res24.scenario.id, '24');
+        assert.strictEqual(res24.status, 'PASS');
+        assert.strictEqual(res24.steps?.length, 2);
+        assert.strictEqual(res24.steps?.[0].name, 'session_reuse');
+        assert.strictEqual(res24.sessionOrigin, 'RUNNER_AUTHENTICATED');
+
+        // Estado final
+        assert.strictEqual(sessionState.status, 'AUTHENTICATED');
+        assert.strictEqual(sessionState.origin, 'RUNNER_AUTHENTICATED');
+        assert.strictEqual(sessionState.provenByRunner, true);
+      } finally {
+        console.log = originalLog;
+      }
+    });
+  });
+
+  // Critério 8: Sessão expirada, com autenticação somente após comprovação do estado deslogado
+  describe('8. Sessão expirada, com autenticação somente após comprovação do estado deslogado', () => {
+    it('deve autenticar apenas após check-logged-out comprovar que a sessão expirou', async () => {
+      const capturedCommands: { yaml: string }[] = [];
+      let otpFetchCount = 0;
+
+      const mockSpawn = (_cmd: string, args: readonly string[]) => {
+        const yamlArg = args.find((a) => a.endsWith('.yaml')) || '';
+        const base = path.basename(yamlArg);
+        capturedCommands.push({ yaml: base });
+
+        // establish-home falha porque a sessão expirou
+        if (base === 'establish-authenticated-home.yaml') {
+          return createMockChildProcess({ exitCode: 1, delayMs: 2 });
+        }
+        // check-logged-out comprova o estado deslogado
+        return createMockChildProcess({ exitCode: 0, delayMs: 2 });
+      };
+
+      const mockFetch = async () => {
+        otpFetchCount++;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ token: '654321' }),
+          text: async () => JSON.stringify({ token: '654321' }),
+        } as any;
+      };
+
+      const sessionState = {
+        status: 'AUTHENTICATED' as const,
+        origin: 'OPERATOR_CONFIRMED' as const,
+        provenByRunner: false,
+      };
+
+      const originalLog = console.log;
+      console.log = () => {};
+
+      try {
+        const result = await runScenario({
+          target: '22',
+          reuseSession: true,
+          projectRoot,
+          sessionId: 'test_reuse_expired_session',
+          env: dummySuiteEnv,
+          spawnFn: mockSpawn as any,
+          fetchFn: mockFetch as any,
+          sessionState,
+        });
+
+        assert.strictEqual(result.status, 'PASS');
+        assert.strictEqual(otpFetchCount, 1);
+        assert.strictEqual(result.sessionOrigin, 'RUNNER_AUTHENTICATED');
+
+        // Sequência: establish-home falhou -> check-logged-out provou deslogado -> Stage A -> Stage B -> Cenário
+        assert.strictEqual(capturedCommands[0].yaml, 'establish-authenticated-home.yaml');
+        assert.strictEqual(capturedCommands[1].yaml, 'check-logged-out.yaml');
+        assert.strictEqual(capturedCommands[2].yaml, '12-validate-complete-login.yaml');
+        assert.strictEqual(capturedCommands[3].yaml, 'complete-login-stage-b.yaml');
+        assert.strictEqual(capturedCommands[4].yaml, '22-validate-proceed-with-valid-amount.yaml');
+
+        assert.strictEqual(sessionState.status, 'AUTHENTICATED');
+        assert.strictEqual(sessionState.origin, 'RUNNER_AUTHENTICATED');
+        assert.strictEqual(sessionState.provenByRunner, true);
+      } finally {
+        console.log = originalLog;
+      }
+    });
+  });
+
+  // Critério 9: Sessão desconhecida, com interrupção controlada e ausência de falhas em cascata
+  describe('9. Sessão desconhecida, com interrupção controlada e ausência de falhas em cascata', () => {
+    it('deve interromper a suíte e marcar dependentes como não executados quando sessão é irrecuperável', async () => {
+      const capturedCommands: { yaml: string }[] = [];
+
+      const mockSpawn = (_cmd: string, args: readonly string[]) => {
+        const yamlArg = args.find((a) => a.endsWith('.yaml')) || '';
+        capturedCommands.push({ yaml: path.basename(yamlArg) });
+        // Ambas as verificações falham (Home e check-logged-out)
+        return createMockChildProcess({ exitCode: 1, delayMs: 2 });
+      };
+
+      const sessionState = { status: 'UNKNOWN' as const };
+      const originalLog = console.log;
+      console.log = () => {};
+
+      try {
+        const suiteResult = await runSuite({
+          ids: '22,24,29',
+          reuseSession: true,
+          projectRoot,
+          sessionId: 'test_reuse_unknown_interruption',
+          env: dummySuiteEnv,
+          spawnFn: mockSpawn as any,
+          sessionState,
+        });
+
+        assert.strictEqual(suiteResult.status, 'ERROR');
+        assert.strictEqual(suiteResult.results.length, 1);
+        assert.strictEqual(suiteResult.unexecutedScenarios.length, 2);
+
+        // Cenário 22 falhou na pré-condição
+        const res22 = suiteResult.results[0];
+        assert.strictEqual(res22.scenario.id, '22');
+        assert.strictEqual(res22.status, 'FAIL');
+        assert.strictEqual(res22.failureCategory, 'TECHNICAL_ERROR');
+        assert.strictEqual(res22.steps?.[0].name, 'precondition_check');
+        assert.strictEqual(res22.steps?.[0].status, 'FAILED');
+        assert.strictEqual(res22.steps?.[1].name, 'scenario_execution');
+        assert.strictEqual(res22.steps?.[1].status, 'NOT_RUN');
+
+        // Cenários 24 e 29 marcados como não executados
+        assert.strictEqual(suiteResult.unexecutedScenarios[0].id, '24');
+        assert.strictEqual(suiteResult.unexecutedScenarios[1].id, '29');
+
+        // Confiança perdida na sessão
+        assert.strictEqual(sessionState.trustLost, true);
+        assert.strictEqual(sessionState.status, 'UNKNOWN');
+
+        // Nenhuma autenticação ou logout foi disparado
+        assert.ok(!capturedCommands.some((c) => c.yaml === '12-validate-complete-login.yaml'));
+      } finally {
+        console.log = originalLog;
+      }
+    });
+  });
+
+  // Critério 10: Preservação do comportamento padrão sem --reuse-session
+  describe('10. Preservação do comportamento padrão sem --reuse-session', () => {
+    it('deve rejeitar sessão autenticada se não foi comprovada pelo Runner quando --reuse-session não for informado', async () => {
+      const mockSpawn = () => createMockChildProcess({ exitCode: 0, delayMs: 2 });
+      const sessionState = {
+        status: 'AUTHENTICATED' as const,
+        authenticatedCpf: '01234567890',
+        provenByRunner: false,
+      };
+
+      const originalLog = console.log;
+      console.log = () => {};
+
+      try {
+        const result = await runScenario({
+          target: '22',
+          // reuseSession: false (padrão)
+          projectRoot,
+          sessionId: 'test_default_no_reuse_unproven',
+          env: dummySuiteEnv,
+          spawnFn: mockSpawn as any,
+          sessionState,
+        });
+
+        assert.strictEqual(result.status, 'FAIL');
+        assert.strictEqual(result.failureCategory, 'TECHNICAL_ERROR');
+        assert.strictEqual(result.steps?.[0].name, 'precondition_check');
+        assert.strictEqual(result.steps?.[0].status, 'FAILED');
+      } finally {
+        console.log = originalLog;
+      }
+    });
+  });
+
+  // Critério 11: Distinção entre a origem OPERATOR_CONFIRMED e RUNNER_AUTHENTICATED nos resultados
+  describe('11. Distinção entre a origem OPERATOR_CONFIRMED e RUNNER_AUTHENTICATED nos resultados', () => {
+    it('deve distinguir estritamente sessionOrigin entre operador e runner nos resultados', async () => {
+      const mockSpawn = () => createMockChildProcess({ exitCode: 0, delayMs: 2 });
+      const originalLog = console.log;
+      console.log = () => {};
+
+      try {
+        // Sessão preexistente confirmada pelo operador
+        const resOperator = await runScenario({
+          target: '22',
+          reuseSession: true,
+          projectRoot,
+          sessionId: 'test_origin_operator',
+          env: dummySuiteEnv,
+          spawnFn: mockSpawn as any,
+          sessionState: { status: 'UNKNOWN' },
+        });
+        assert.strictEqual(resOperator.sessionOrigin, 'OPERATOR_CONFIRMED');
+
+        // Sessão comprovada pelo Runner
+        const resRunner = await runScenario({
+          target: '24',
+          projectRoot,
+          sessionId: 'test_origin_runner',
+          env: dummySuiteEnv,
+          spawnFn: mockSpawn as any,
+          sessionState: {
+            status: 'AUTHENTICATED',
+            authenticatedCpf: dummySuiteEnv.TEST_CPF,
+            provenByRunner: true,
+            origin: 'RUNNER_AUTHENTICATED',
+          },
+        });
+        assert.strictEqual(resRunner.sessionOrigin, 'RUNNER_AUTHENTICATED');
+      } finally {
+        console.log = originalLog;
+      }
+    });
+  });
+
+  // Critério 12: Recuperação após falha funcional sem nova autenticação desnecessária
+  describe('12. Recuperação após falha funcional sem nova autenticação desnecessária', () => {
+    it('deve preservar sessão após falha funcional e recuperar Home no cenário seguinte sem chamar OTP', async () => {
+      const capturedCommands: { yaml: string }[] = [];
+      let otpFetchCount = 0;
+
+      const mockSpawn = (_cmd: string, args: readonly string[]) => {
+        const yamlArg = args.find((a) => a.endsWith('.yaml')) || '';
+        const base = path.basename(yamlArg);
+        capturedCommands.push({ yaml: base });
+
+        // Falha funcional exclusivamente na execução do Cenário 22
+        if (base === '22-validate-proceed-with-valid-amount.yaml') {
+          return createMockChildProcess({ exitCode: 1, delayMs: 2 });
+        }
+        return createMockChildProcess({ exitCode: 0, delayMs: 2 });
+      };
+
+      const mockFetch = async () => {
+        otpFetchCount++;
+        return { ok: true, json: async () => ({ code: '123456' }) } as any;
+      };
+
+      const sessionState = { status: 'UNKNOWN' as const };
+      const originalLog = console.log;
+      console.log = () => {};
+
+      try {
+        const suiteResult = await runSuite({
+          ids: '22,24',
+          reuseSession: true,
+          projectRoot,
+          sessionId: 'test_reuse_functional_failure_recovery',
+          env: dummySuiteEnv,
+          spawnFn: mockSpawn as any,
+          fetchFn: mockFetch as any,
+          sessionState,
+        });
+
+        // Cenário 22 falhou funcionalmente
+        const res22 = suiteResult.results[0];
+        assert.strictEqual(res22.scenario.id, '22');
+        assert.strictEqual(res22.status, 'FAIL');
+        assert.strictEqual(res22.failureCategory, 'MAESTRO_EXECUTION_FAILURE');
+        assert.strictEqual(res22.sessionOrigin, 'OPERATOR_CONFIRMED');
+
+        // Cenário 24 recuperou a Home e passou sem re-autenticação
+        const res24 = suiteResult.results[1];
+        assert.strictEqual(res24.scenario.id, '24');
+        assert.strictEqual(res24.status, 'PASS');
+        assert.strictEqual(res24.sessionOrigin, 'OPERATOR_CONFIRMED');
+
+        // OTP NUNCA foi chamado
+        assert.strictEqual(otpFetchCount, 0);
+
+        // Estado da sessão permaneceu AUTHENTICATED
+        assert.strictEqual(sessionState.status, 'AUTHENTICATED');
+        assert.strictEqual(sessionState.origin, 'OPERATOR_CONFIRMED');
+      } finally {
+        console.log = originalLog;
+      }
+    });
+  });
+
+  // Critério 13: Refinamento Arquitetural de Reutilização de Sessão e Infraestrutura
+  describe('13. Refinamento Arquitetural de Reutilização de Sessão e Infraestrutura', () => {
+    // 1. A Home não é estabelecida duas vezes no mesmo cenário quando a sessão preexistente é confirmada
+    it('deve garantir que a Home não é estabelecida duas vezes no mesmo cenário quando a sessão preexistente é confirmada', async () => {
+      const capturedCommands: { yaml: string }[] = [];
+      const mockSpawn = (_cmd: string, args: readonly string[]) => {
+        const yamlArg = args.find((a) => a.endsWith('.yaml')) || '';
+        capturedCommands.push({ yaml: path.basename(yamlArg) });
+        return createMockChildProcess({ exitCode: 0, delayMs: 2 });
+      };
+
+      const originalLog = console.log;
+      console.log = () => {};
+      try {
+        const result = await runScenario({
+          target: '22',
+          reuseSession: true,
+          projectRoot,
+          sessionId: 'test_home_not_established_twice',
+          env: dummySuiteEnv,
+          spawnFn: mockSpawn as any,
+          sessionState: { status: 'UNKNOWN' },
+        });
+
+        assert.strictEqual(result.status, 'PASS');
+        const homeCommands = capturedCommands.filter((c) => c.yaml === 'establish-authenticated-home.yaml');
+        assert.strictEqual(homeCommands.length, 1, 'establish-authenticated-home.yaml deve ser executado exatamente uma vez');
+        assert.strictEqual(capturedCommands.length, 2);
+        assert.strictEqual(capturedCommands[0].yaml, 'establish-authenticated-home.yaml');
+        assert.strictEqual(capturedCommands[1].yaml, '22-validate-proceed-with-valid-amount.yaml');
+      } finally {
+        console.log = originalLog;
+      }
+    });
+
+    // 2. Um cenário futuro sem a tag requires-otp não é elegível apenas por possuir um ID superior a 32
+    it('não deve considerar elegível cenário futuro sem a tag requires-otp apenas por possuir ID superior a 32', () => {
+      const tempScenarioPath = path.resolve(projectRoot, 'artifacts', 'temp-future-scenario-no-tag.yaml');
+      try {
+        fs.writeFileSync(
+          tempScenarioPath,
+          'appId: com.brapp.work\ntags:\n  - payment\n  - positive\n---\n- runFlow: subflows/load-pages.yaml\n',
+          'utf-8'
+        );
+        const sc35 = {
+          id: '35',
+          name: '35-future-scenario',
+          fileName: '35-future-scenario.yaml',
+          filePath: tempScenarioPath,
+        };
+        assert.strictEqual(isScenarioEligibleForSessionReuse(sc35, projectRoot), false);
+
+        // Cenário com arquivo inexistente também não deve ser considerado elegível
+        const scNonExistent = {
+          id: '40',
+          name: '40-non-existent',
+          fileName: '40.yaml',
+          filePath: path.resolve(projectRoot, 'tests', 'payment', '40-non-existent.yaml'),
+        };
+        assert.strictEqual(isScenarioEligibleForSessionReuse(scNonExistent, projectRoot), false);
+      } finally {
+        if (fs.existsSync(tempScenarioPath)) {
+          fs.unlinkSync(tempScenarioPath);
+        }
+      }
+    });
+
+    // 3. Um cenário futuro com a tag requires-otp pode ser elegível independentemente de sua numeração (exceto 12)
+    it('deve considerar elegível cenário com a tag requires-otp independentemente de sua numeração (exceto 12)', () => {
+      const tempScenarioPath = path.resolve(projectRoot, 'artifacts', 'temp-future-scenario-with-tag.yaml');
+      try {
+        fs.writeFileSync(
+          tempScenarioPath,
+          'appId: com.brapp.work\ntags:\n  - payment\n  - requires-otp\n  - positive\n---\n- runFlow: subflows/load-pages.yaml\n',
+          'utf-8'
+        );
+        const sc05WithTag = {
+          id: '05',
+          name: '05-custom-payment',
+          fileName: '05-custom-payment.yaml',
+          filePath: tempScenarioPath,
+        };
+        const sc99WithTag = {
+          id: '99',
+          name: '99-future-scenario',
+          fileName: '99-future-scenario.yaml',
+          filePath: tempScenarioPath,
+        };
+        const sc12WithTag = {
+          id: '12',
+          name: '12-validate-complete-login',
+          fileName: '12-validate-complete-login.yaml',
+          filePath: tempScenarioPath,
+        };
+
+        assert.strictEqual(isScenarioEligibleForSessionReuse(sc05WithTag, projectRoot), true);
+        assert.strictEqual(isScenarioEligibleForSessionReuse(sc99WithTag, projectRoot), true);
+        assert.strictEqual(isScenarioEligibleForSessionReuse(sc12WithTag, projectRoot), false);
+      } finally {
+        if (fs.existsSync(tempScenarioPath)) {
+          fs.unlinkSync(tempScenarioPath);
+        }
+      }
+    });
+
+    // 4. Uma exceção de infraestrutura ao estabelecer a Home não dispara nova tentativa de comprovação de logout nem autenticação
+    it('não deve disparar check-logged-out nem autenticação diante de exceção de infraestrutura ao estabelecer a Home', async () => {
+      const capturedCommands: { yaml: string }[] = [];
+      let otpFetchCount = 0;
+
+      const mockSpawn = (_cmd: string, args: readonly string[]) => {
+        const yamlArg = args.find((a) => a.endsWith('.yaml')) || '';
+        const base = path.basename(yamlArg);
+        capturedCommands.push({ yaml: base });
+
+        if (base === 'establish-authenticated-home.yaml') {
+          throw new MaestroExecutionError('[ERRO] Falha ao inicializar o processo do Maestro', 'SPAWN_FAILED');
+        }
+        return createMockChildProcess({ exitCode: 0, delayMs: 2 });
+      };
+
+      const mockFetch = async () => {
+        otpFetchCount++;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ token: '123456' }),
+          text: async () => JSON.stringify({ token: '123456' }),
+        } as any;
+      };
+
+      const sessionState = { status: 'UNKNOWN' as const };
+      const originalLog = console.log;
+      console.log = () => {};
+
+      try {
+        await assert.rejects(
+          async () => {
+            await runScenario({
+              target: '22',
+              reuseSession: true,
+              projectRoot,
+              sessionId: 'test_infra_exception_home',
+              env: dummySuiteEnv,
+              spawnFn: mockSpawn as any,
+              fetchFn: mockFetch as any,
+              sessionState,
+            });
+          },
+          (err: any) => {
+            assert.ok(err instanceof MaestroExecutionError);
+            assert.strictEqual(err.code, 'SPAWN_FAILED');
+            assert.ok(isFatalError(err));
+            assert.strictEqual(getSafeDiagnosticCode(err), 'SPAWN_FAILED');
+            assert.ok(err.scenarioResult);
+            assert.strictEqual(err.scenarioResult.status, 'ERROR');
+            assert.strictEqual(err.scenarioResult.failureCategory, 'TECHNICAL_ERROR');
+            return true;
+          }
+        );
+
+        // NUNCA deve executar check-logged-out.yaml nem etapas de autenticação
+        assert.ok(!capturedCommands.some((c) => c.yaml === 'check-logged-out.yaml'));
+        assert.ok(!capturedCommands.some((c) => c.yaml === '12-validate-complete-login.yaml'));
+        assert.ok(!capturedCommands.some((c) => c.yaml === 'complete-login-stage-b.yaml'));
+        assert.strictEqual(otpFetchCount, 0);
+
+        // Confiança deve ser invalidada
+        assert.strictEqual(sessionState.trustLost, true);
+        assert.strictEqual(sessionState.status, 'UNKNOWN');
+      } finally {
+        console.log = originalLog;
+      }
+    });
+
+    // 5. A chamada direta de runScenario sem sessionState mantém um estado coerente e não repete desnecessariamente as verificações
+    it('deve manter estado coerente e não repetir verificações quando runScenario for chamado diretamente sem sessionState', async () => {
+      const capturedCommands: { yaml: string }[] = [];
+      let otpFetchCount = 0;
+
+      const mockSpawn = (_cmd: string, args: readonly string[]) => {
+        const yamlArg = args.find((a) => a.endsWith('.yaml')) || '';
+        capturedCommands.push({ yaml: path.basename(yamlArg) });
+        return createMockChildProcess({ exitCode: 0, delayMs: 2 });
+      };
+
+      const mockFetch = async () => {
+        otpFetchCount++;
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ token: '123456' }),
+          text: async () => JSON.stringify({ token: '123456' }),
+        } as any;
+      };
+
+      const originalLog = console.log;
+      console.log = () => {};
+
+      try {
+        const result = await runScenario({
+          target: '22',
+          reuseSession: true,
+          projectRoot,
+          sessionId: 'test_direct_run_no_session_state',
+          env: dummySuiteEnv,
+          spawnFn: mockSpawn as any,
+          fetchFn: mockFetch as any,
+        });
+
+        assert.strictEqual(result.status, 'PASS');
+        assert.strictEqual(result.exitCode, 0);
+        assert.strictEqual(result.sessionOrigin, 'OPERATOR_CONFIRMED');
+
+        // Home estabelecida exatamente uma vez e fluxo funcional executado
+        assert.strictEqual(capturedCommands.length, 2);
+        assert.strictEqual(capturedCommands[0].yaml, 'establish-authenticated-home.yaml');
+        assert.strictEqual(capturedCommands[1].yaml, '22-validate-proceed-with-valid-amount.yaml');
+
+        assert.strictEqual(otpFetchCount, 0);
+        assert.strictEqual(result.steps?.length, 2);
+        assert.strictEqual(result.steps?.[0].name, 'session_reuse');
+        assert.strictEqual(result.steps?.[0].status, 'PASSED');
+        assert.strictEqual(result.steps?.[1].name, 'scenario_execution');
+        assert.strictEqual(result.steps?.[1].status, 'PASSED');
+      } finally {
+        console.log = originalLog;
+      }
+    });
   });
 });

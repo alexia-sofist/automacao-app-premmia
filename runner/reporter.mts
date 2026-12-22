@@ -15,6 +15,7 @@ import type {
   UnexecutedScenario,
   SuiteSummaryJson,
   ScenarioInfo,
+  SessionOrigin,
 } from './types.mts';
 
 export const CONTRACT_VERSION = '1.0.0';
@@ -117,6 +118,7 @@ export interface ScenarioSummary {
   durationMs: number | null;
   exitCode: number | null;
   failureCategory?: ControlledFailureCategory;
+  sessionOrigin?: SessionOrigin;
   steps?: ScenarioStepSummary[];
 }
 
@@ -302,6 +304,7 @@ export function generateExecutionSummaryJson(results: RunScenarioResult[]): Exec
       status: resolvedStatus,
       durationMs: typeof result.durationMs === 'number' ? result.durationMs : null,
       exitCode: typeof result.exitCode === 'number' ? result.exitCode : null,
+      ...(result.sessionOrigin ? { sessionOrigin: result.sessionOrigin } : {}),
     };
 
     const validCategory = validateFailureCategory(result.failureCategory);
@@ -317,7 +320,7 @@ export function generateExecutionSummaryJson(results: RunScenarioResult[]): Exec
 
         return {
           name: stepInfo.name,
-          description: stepInfo.description,
+          description: typeof st.description === 'string' && st.description ? st.description : stepInfo.description,
           status: stepStatus,
           exitCode: typeof st.exitCode === 'number' ? st.exitCode : null,
           ...(validStepCategory ? { failureCategory: validStepCategory } : {}),
@@ -423,6 +426,7 @@ export function writeSuiteSummary(options: {
   sessionId: string;
   scope: ExecutionScope;
   tag?: string;
+  ids?: string;
   selectedScenarios: ScenarioInfo[];
   results: RunScenarioResult[];
   unexecutedScenarios: UnexecutedScenario[];
@@ -439,6 +443,7 @@ export function writeSuiteSummary(options: {
     sessionId: sanitizeSessionId(options.sessionId),
     scope: options.scope,
     ...(options.tag ? { tag: options.tag } : {}),
+    ...(options.ids ? { ids: options.ids } : {}),
     selectedScenarios: options.selectedScenarios.map((s) => ({ id: s.id, name: s.name })),
     totals: summaryJson.totals,
     scenarios: summaryJson.scenarios,

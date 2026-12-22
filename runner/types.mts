@@ -35,16 +35,21 @@ export type SpawnFunction = (
 
 export type SessionStatus = 'AUTHENTICATED' | 'LOGGED_OUT' | 'UNKNOWN';
 
+export type SessionOrigin = 'RUNNER_AUTHENTICATED' | 'OPERATOR_CONFIRMED';
+
 export interface SessionState {
   status: SessionStatus;
   authenticatedCpf?: string;
   provenByRunner?: boolean;
+  origin?: SessionOrigin;
+  trustLost?: boolean;
 }
 
 export interface RunScenarioOptions {
   target?: string;
   scenario?: ScenarioInfo;
   clearState?: boolean;
+  reuseSession?: boolean;
   projectRoot?: string;
   sessionId?: string;
   sessionDir?: string;
@@ -95,9 +100,10 @@ export interface RunScenarioResult {
   status?: ScenarioExecutionStatus;
   steps?: ScenarioStepResult[];
   failureCategory?: ControlledFailureCategory;
+  sessionOrigin?: SessionOrigin;
 }
 
-export type ExecutionScope = 'single' | 'all' | 'tag';
+export type ExecutionScope = 'single' | 'all' | 'tag' | 'ids';
 
 export interface UnexecutedScenario {
   id: string;
@@ -108,7 +114,9 @@ export interface UnexecutedScenario {
 export interface RunSuiteOptions {
   target?: string;
   tag?: string;
+  ids?: string;
   clearState?: boolean;
+  reuseSession?: boolean;
   projectRoot?: string;
   sessionId?: string;
   spawnFn?: SpawnFunction;
@@ -124,6 +132,7 @@ export interface RunSuiteResult {
   sessionDir: string;
   scope: ExecutionScope;
   tag?: string;
+  ids?: string;
   selectedScenarios: ScenarioInfo[];
   results: RunScenarioResult[];
   unexecutedScenarios: UnexecutedScenario[];
@@ -140,6 +149,7 @@ export interface SuiteSummaryJson {
   sessionId: string;
   scope: ExecutionScope;
   tag?: string;
+  ids?: string;
   selectedScenarios: Array<{ id: string; name: string }>;
   totals: {
     total: number;
