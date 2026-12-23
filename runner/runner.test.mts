@@ -101,6 +101,20 @@ const createMockFetch = (otpValue: string = '654321', shouldFail: boolean = fals
   }) as typeof fetch;
 };
 
+// Referências explícitas e independentes do catálogo para validação das expectativas de teste
+const EXPECTED_ALL_DISCOVERED_IDS = Array.from({ length: 34 }, (_, i) =>
+  String(i + 1).padStart(2, '0')
+);
+const EXPECTED_CONVENTIONAL_SCENARIO_IDS = EXPECTED_ALL_DISCOVERED_IDS.filter(
+  (id) => id !== '33'
+);
+const EXPECTED_PAYMENT_SCENARIO_IDS = [
+  '15', '16', '17', '18', '19', '20', '21', '22', '23', '24', '25', '26', '27', '28', '29', '34',
+];
+const EXPECTED_REQUIRES_OTP_SCENARIO_IDS = [
+  '13', '14', '15', '16', '17', '18', '19', '20', '21', '22', '23', '24', '25', '26', '27', '28', '29', '30', '31', '32', '34',
+];
+
 describe('Seleção válida e inválida de cenário', () => {
   it('deve aceitar e normalizar ID "02"', () => {
     const id = validateScenarioTarget('02');
@@ -1947,10 +1961,18 @@ describe('Marco 05.5 — Reutilização de Sessão e Gerenciamento de Estado', (
       assert.strictEqual(suiteResult.results[0].steps?.[0].name, 'precondition_check');
       assert.strictEqual(suiteResult.results[0].steps?.[0].status, 'FAILED');
 
-      // Os outros 14 cenários (16 a 29) são marcados como não executados sem disparar comandos repetidos
-      assert.strictEqual(suiteResult.unexecutedScenarios.length, 14);
-      assert.strictEqual(suiteResult.unexecutedScenarios[0].id, '16');
-      assert.strictEqual(suiteResult.unexecutedScenarios[13].id, '29');
+      // Os outros cenários de payment (16 a 29 e 34) são marcados como não executados sem disparar comandos repetidos
+      const expectedUnexecuted = EXPECTED_PAYMENT_SCENARIO_IDS.slice(1);
+      assert.strictEqual(suiteResult.unexecutedScenarios.length, expectedUnexecuted.length);
+      assert.strictEqual(suiteResult.unexecutedScenarios[0].id, expectedUnexecuted[0]);
+      assert.strictEqual(
+        suiteResult.unexecutedScenarios[expectedUnexecuted.length - 1].id,
+        expectedUnexecuted[expectedUnexecuted.length - 1]
+      );
+      assert.deepStrictEqual(
+        suiteResult.unexecutedScenarios.map((s) => s.id),
+        expectedUnexecuted
+      );
       for (const unexecuted of suiteResult.unexecutedScenarios) {
         assert.ok(unexecuted.reason.includes('interrupcao controlada'));
       }
@@ -1966,16 +1988,22 @@ describe('Marco 05.5 — Reutilização de Sessão e Gerenciamento de Estado', (
 });
 
 describe('Marco 05.2 — Descoberta e Seleção de Cenários (all e tags)', () => {
-  it('deve descobrir e ordenar exatamente os 33 cenários funcionais existentes, excluindo subflows', () => {
+  it('deve descobrir e ordenar exatamente os 34 cenários funcionais existentes, excluindo subflows', () => {
     const scenarios = getAllScenarios(projectRoot);
-    assert.strictEqual(scenarios.length, 33);
-    assert.strictEqual(scenarios[0].id, '01');
-    assert.strictEqual(scenarios[32].id, '33');
+    assert.strictEqual(scenarios.length, EXPECTED_ALL_DISCOVERED_IDS.length);
+    assert.strictEqual(scenarios[0].id, EXPECTED_ALL_DISCOVERED_IDS[0]);
+    assert.strictEqual(
+      scenarios[scenarios.length - 1].id,
+      EXPECTED_ALL_DISCOVERED_IDS[EXPECTED_ALL_DISCOVERED_IDS.length - 1]
+    );
 
     // Verifica que IDs estão em ordem crescente estrita
+    assert.deepStrictEqual(
+      scenarios.map((s) => s.id),
+      EXPECTED_ALL_DISCOVERED_IDS
+    );
     for (let i = 0; i < scenarios.length; i++) {
-      const expectedId = String(i + 1).padStart(2, '0');
-      assert.strictEqual(scenarios[i].id, expectedId);
+      assert.strictEqual(scenarios[i].id, EXPECTED_ALL_DISCOVERED_IDS[i]);
       assert.ok(!scenarios[i].filePath.toLowerCase().includes('subflows'));
     }
   });
@@ -2012,18 +2040,32 @@ describe('Marco 05.2 — Descoberta e Seleção de Cenários (all e tags)', () =
     assert.deepStrictEqual(scenarios.map((s) => s.id), ['13', '14']);
   });
 
-  it('deve selecionar cenários corretamente pela tag requires-otp (13 a 32)', () => {
+  it('deve selecionar cenários corretamente pela tag requires-otp (13 a 32 e 34)', () => {
     const scenarios = selectScenariosByTag('requires-otp', projectRoot);
-    assert.strictEqual(scenarios.length, 20);
-    assert.strictEqual(scenarios[0].id, '13');
-    assert.strictEqual(scenarios[19].id, '32');
+    assert.strictEqual(scenarios.length, EXPECTED_REQUIRES_OTP_SCENARIO_IDS.length);
+    assert.strictEqual(scenarios[0].id, EXPECTED_REQUIRES_OTP_SCENARIO_IDS[0]);
+    assert.strictEqual(
+      scenarios[scenarios.length - 1].id,
+      EXPECTED_REQUIRES_OTP_SCENARIO_IDS[EXPECTED_REQUIRES_OTP_SCENARIO_IDS.length - 1]
+    );
+    assert.deepStrictEqual(
+      scenarios.map((s) => s.id),
+      EXPECTED_REQUIRES_OTP_SCENARIO_IDS
+    );
   });
 
-  it('deve selecionar cenários corretamente pela tag payment (15 a 29)', () => {
+  it('deve selecionar cenários corretamente pela tag payment (15 a 29 e 34)', () => {
     const scenarios = selectScenariosByTag('payment', projectRoot);
-    assert.strictEqual(scenarios.length, 15);
-    assert.strictEqual(scenarios[0].id, '15');
-    assert.strictEqual(scenarios[14].id, '29');
+    assert.strictEqual(scenarios.length, EXPECTED_PAYMENT_SCENARIO_IDS.length);
+    assert.strictEqual(scenarios[0].id, EXPECTED_PAYMENT_SCENARIO_IDS[0]);
+    assert.strictEqual(
+      scenarios[scenarios.length - 1].id,
+      EXPECTED_PAYMENT_SCENARIO_IDS[EXPECTED_PAYMENT_SCENARIO_IDS.length - 1]
+    );
+    assert.deepStrictEqual(
+      scenarios.map((s) => s.id),
+      EXPECTED_PAYMENT_SCENARIO_IDS
+    );
   });
 
   it('deve selecionar cenários corretamente pela tag geolocation (30 a 32)', () => {
@@ -2077,7 +2119,11 @@ describe('Marco 05.2 — Descoberta e Seleção de Cenários (all e tags)', () =
   it('deve resolver seleção completa com all', () => {
     const selection = resolveScenarioSelection({ target: 'all', projectRoot });
     assert.strictEqual(selection.scope, 'all');
-    assert.strictEqual(selection.scenarios.length, 32);
+    assert.strictEqual(selection.scenarios.length, EXPECTED_CONVENTIONAL_SCENARIO_IDS.length);
+    assert.deepStrictEqual(
+      selection.scenarios.map((s) => s.id),
+      EXPECTED_CONVENTIONAL_SCENARIO_IDS
+    );
   });
 
   it('deve rejeitar combinações incompatíveis entre alvo e tag', () => {
@@ -2153,7 +2199,7 @@ describe('Marco 05.2 — Orquestração de Suíte e Resiliência (runSuite)', ()
     OTP_API_BASE_URL: 'https://api.example.com/signin-otp',
   };
 
-  it('deve executar sequencialmente a suíte completa com 32 cenários e exit code 0', async () => {
+  it('deve executar sequencialmente a suíte completa com 33 cenários convencionais e exit code 0', async () => {
     const executedScenarios: string[] = [];
     const mockSpawn = (_cmd: string, args: readonly string[]) => {
       // Captura o cenário executado pelo argumento do arquivo .yaml
@@ -2179,25 +2225,30 @@ describe('Marco 05.2 — Orquestração de Suíte e Resiliência (runSuite)', ()
         fetchFn: mockFetch as any,
       });
 
+      const expectedTotal = EXPECTED_CONVENTIONAL_SCENARIO_IDS.length;
       assert.strictEqual(suiteResult.scope, 'all');
       assert.strictEqual(suiteResult.status, 'PASS');
       assert.strictEqual(suiteResult.exitCode, 0);
-      assert.strictEqual(suiteResult.results.length, 32);
+      assert.strictEqual(suiteResult.results.length, expectedTotal);
+      assert.deepStrictEqual(
+        suiteResult.results.map((r) => r.scenario.id),
+        EXPECTED_CONVENTIONAL_SCENARIO_IDS
+      );
       assert.strictEqual(suiteResult.unexecutedScenarios.length, 0);
       assert.ok(suiteResult.durationMs >= 0);
 
       // Verificação de isolamento de relatórios: cada cenário tem seu próprio relatório
       const reportPaths = suiteResult.results.map((r) => r.reportPath);
       const uniqueReportPaths = new Set(reportPaths);
-      assert.strictEqual(uniqueReportPaths.size, 32, 'Relatórios HTML individuais não devem se sobrescrever');
+      assert.strictEqual(uniqueReportPaths.size, expectedTotal, 'Relatórios HTML individuais não devem se sobrescrever');
 
       // Verificação do contrato execution-summary.json gerado via validateExecutionSummary
       const summaryJsonContent = fs.readFileSync(suiteResult.executionSummaryPath, 'utf-8');
       const parsedSummary = JSON.parse(summaryJsonContent);
       const validated = validateExecutionSummary(parsedSummary);
       assert.strictEqual(validated.contractVersion, '1.0.0');
-      assert.strictEqual(validated.totals.total, 32);
-      assert.strictEqual(validated.totals.passed, 32);
+      assert.strictEqual(validated.totals.total, expectedTotal);
+      assert.strictEqual(validated.totals.passed, expectedTotal);
       assert.strictEqual(validated.totals.failed, 0);
       assert.strictEqual(validated.totals.errors, 0);
 
@@ -2322,13 +2373,23 @@ describe('Marco 05.2 — Orquestração de Suíte e Resiliência (runSuite)', ()
         spawnFn: mockSpawn as any,
       });
 
-      // Cenário 01 passou; Cenário 02 falhou fatalmente; Cenários 03 a 32 foram cancelados
+      const expectedUnexecutedIds = EXPECTED_CONVENTIONAL_SCENARIO_IDS.slice(2);
+      // Cenário 01 passou; Cenário 02 falhou fatalmente; Cenários 03 a 32 e 34 foram cancelados
       assert.strictEqual(suiteResult.results.length, 2);
       assert.strictEqual(suiteResult.results[0].status, 'PASS');
       assert.strictEqual(suiteResult.results[1].status, 'ERROR');
 
-      // 30 cenários não executados (03 a 32)
-      assert.strictEqual(suiteResult.unexecutedScenarios.length, 30);
+      // 31 cenários não executados (03 a 32 e 34)
+      assert.strictEqual(suiteResult.unexecutedScenarios.length, expectedUnexecutedIds.length);
+      assert.strictEqual(suiteResult.unexecutedScenarios[0].id, expectedUnexecutedIds[0]);
+      assert.strictEqual(
+        suiteResult.unexecutedScenarios[expectedUnexecutedIds.length - 1].id,
+        expectedUnexecutedIds[expectedUnexecutedIds.length - 1]
+      );
+      assert.deepStrictEqual(
+        suiteResult.unexecutedScenarios.map((s) => s.id),
+        expectedUnexecutedIds
+      );
       assert.strictEqual(suiteResult.status, 'ERROR');
       assert.strictEqual(suiteResult.exitCode, 1);
 
@@ -2644,7 +2705,11 @@ describe('Seleção de Múltiplos Cenários por ID (--ids)', () => {
 
     const allSel = resolveScenarioSelection({ target: 'all', projectRoot });
     assert.strictEqual(allSel.scope, 'all');
-    assert.strictEqual(allSel.scenarios.length, 32);
+    assert.strictEqual(allSel.scenarios.length, EXPECTED_CONVENTIONAL_SCENARIO_IDS.length);
+    assert.deepStrictEqual(
+      allSel.scenarios.map((s) => s.id),
+      EXPECTED_CONVENTIONAL_SCENARIO_IDS
+    );
 
     const tagSel = resolveScenarioSelection({ tag: 'smoke', projectRoot });
     assert.strictEqual(tagSel.scope, 'tag');
