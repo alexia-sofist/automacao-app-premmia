@@ -328,9 +328,22 @@ export function selectScenariosByTag(tagInput: string, projectRoot: string): Sce
 
   const allScenarios = getAllScenarios(projectRoot);
   const matching = allScenarios.filter((sc) => {
+    if (sc.id === '33') {
+      return false;
+    }
     const tags = tagsByScenario.get(sc.id) ?? [];
     return tags.includes(normalizedTag);
   });
+
+  if (
+    allScenarios.some(
+      (sc) => sc.id === '33' && (tagsByScenario.get(sc.id) ?? []).includes(normalizedTag)
+    )
+  ) {
+    console.log(
+      `[INFO] Cenario 33 excluido da selecao por tag ('${raw}'): cenario transacional requer autorizacao explicita (--allow-test-payment).`
+    );
+  }
 
   if (matching.length === 0) {
     throw new ScenarioSelectionError(
@@ -381,6 +394,13 @@ export function selectScenariosByIds(idsInput: string, projectRoot: string): Sce
     }
 
     const normalizedId = validateScenarioTarget(trimmed, maxId);
+    if (normalizedId === '33') {
+      throw new ScenarioSelectionError(
+        '[ERRO] O cenario 33 (pagamento transacional) nao pode ser executado via --ids. Apenas execucao individual isolada com --allow-test-payment e --reuse-session e permitida.',
+        'TRANSACTIONAL_SCENARIO_NOT_ALLOWED'
+      );
+    }
+
     if (seenIds.has(normalizedId)) {
       throw new ScenarioSelectionError(
         `[ERRO] ID duplicado '${trimmed}' (normalizado como '${normalizedId}') na opcao --ids. Cada cenario deve ser informado apenas uma vez.`,
@@ -449,7 +469,13 @@ export function resolveScenarioSelection(options: {
   if (options.target) {
     const raw = options.target.trim();
     if (raw.toLowerCase() === 'all') {
-      const scenarios = getAllScenarios(projectRoot);
+      const allScenarios = getAllScenarios(projectRoot);
+      const scenarios = allScenarios.filter((s) => s.id !== '33');
+      if (allScenarios.some((s) => s.id === '33')) {
+        console.log(
+          '[INFO] Cenario 33 excluido da selecao convencional (all): cenario transacional requer autorizacao explicita (--allow-test-payment).'
+        );
+      }
       if (scenarios.length === 0) {
         throw new ScenarioSelectionError(
           '[ERRO] Selecao vazia: nenhum cenario encontrado em tests/.',
@@ -524,10 +550,12 @@ export function parseCliArgs(args: string[]): {
   clearState: boolean;
   reuseSession: boolean;
   resume: boolean;
+  allowTestPayment: boolean;
 } {
   let clearState = false;
   let reuseSession = false;
   let resume = false;
+  let allowTestPayment = false;
   let tag: string | undefined;
   let ids: string | undefined;
   const positionalArgs: string[] = [];
@@ -547,6 +575,15 @@ export function parseCliArgs(args: string[]): {
 
     if (arg === '--resume' || arg === '-resume' || arg === '-Resume') {
       resume = true;
+      continue;
+    }
+
+    if (
+      arg === '--allow-test-payment' ||
+      arg === '-allow-test-payment' ||
+      arg === '-AllowTestPayment'
+    ) {
+      allowTestPayment = true;
       continue;
     }
 
@@ -680,7 +717,58 @@ export function parseCliArgs(args: string[]): {
     );
   }
 
+  if (allowTestPayment && clearState) {
+    throw new ScenarioSelectionError(
+      '[ERRO] Combinacao incompativel: a opcao --allow-test-payment nao pode ser utilizada juntamente com --clear-state.',
+      'INCOMPATIBLE_OPTIONS'
+    );
+  }
+
+  if (allowTestPayment && resume) {
+    throw new ScenarioSelectionError(
+      '[ERRO] Combinacao incompativel: a opcao --allow-test-payment nao pode ser utilizada juntamente com --resume.',
+      'INCOMPATIBLE_OPTIONS'
+    );
+  }
+
+  if (
+    allowTestPayment &&
+    (ids !== undefined || tag !== undefined || positionalArgs[0]?.toLowerCase() === 'all')
+  ) {
+    throw new ScenarioSelectionError(
+      "[ERRO] A opcao --allow-test-payment e compativel exclusivamente com a execucao individual do cenario 33 (incompativel com --ids, --tag e 'all').",
+      'INCOMPATIBLE_OPTIONS'
+    );
+  }
+
+  if (allowTestPayment && !reuseSession) {
+    throw new ScenarioSelectionError(
+      '[ERRO] A opcao --allow-test-payment requer explicitamente a opcao --reuse-session.',
+      'INCOMPATIBLE_OPTIONS'
+    );
+  }
+
   const target = positionalArgs[0];
 
-  return { target, tag, ids, clearState, reuseSession, resume };
+  if (allowTestPayment) {
+    const normalizedTarget = target ? target.replace(/^0*(\d+).*$/, '$1').padStart(2, '0') : undefined;
+    if (normalizedTarget !== '33') {
+      throw new ScenarioSelectionError(
+        '[ERRO] A opcao --allow-test-payment e restrita exclusivamente ao cenario 33.',
+        'INCOMPATIBLE_OPTIONS'
+      );
+    }
+  }
+
+  if (target) {
+    const normalizedTarget = target.replace(/^0*(\d+).*$/, '$1').padStart(2, '0');
+    if (normalizedTarget === '33' && !allowTestPayment) {
+      throw new ScenarioSelectionError(
+        '[ERRO] O cenario 33 (pagamento transacional) requer explicitamente a autorizacao transacional --allow-test-payment e a opcao --reuse-session para ser executado.',
+        'ALLOW_TEST_PAYMENT_REQUIRED'
+      );
+    }
+  }
+
+  return { target, tag, ids, clearState, reuseSession, resume, allowTestPayment };
 }

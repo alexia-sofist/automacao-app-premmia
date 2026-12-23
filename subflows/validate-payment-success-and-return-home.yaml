@@ -1,0 +1,137 @@
+appId: com.brapp.work
+---
+# ==============================================================================
+# Subflow: Validação de Sucesso do Pagamento e Retorno à Home Autenticada
+# - Aguarda condicionalmente a conclusão do processamento na tela de sucesso.
+# - Trata o modal promocional de recompensa ("Achou, ganhou prêmios") de forma
+#   sincronizada contra renderização assíncrona, acionando a recusa comprovada "Agora não".
+# - Valida obrigatoriamente os textos "Pronto!" e "Pagamento confirmado".
+# - Aciona condicionalmente o botão de fechamento caso o modal de avaliação não esteja aberto.
+# - Trata eventual modal de avaliação ("Gostaria de avaliar?") com recusa comprovada "Não, obrigado".
+# - Aguarda o encerramento da tela de confirmação de sucesso após o tratamento do modal.
+# - Valida o retorno à Home autenticada e trata eventual popup conhecido da Home.
+# ==============================================================================
+
+# Inicialização dos seletores nos Page Objects caso ainda não carregados
+- runFlow:
+    when:
+      true: ${typeof output === 'undefined' || typeof output.payment === 'undefined' || typeof output.home === 'undefined'}
+    file: load-pages.yaml
+
+# 1. Espera condicional delimitada pela conclusão do processamento
+- extendedWaitUntil:
+    visible:
+      id: ${output.payment.paymentSuccessTitle}
+    timeout: 30000
+
+# 2. Tratamento condicional robusto do modal promocional de recompensa
+# Trata o botão de descarte se já renderizado no encerramento do processamento
+- runFlow:
+    when:
+      visible:
+        id: ${output.payment.rewardModalDismissButton}
+        text: ${output.payment.rewardModalDismissButtonText}
+    commands:
+      - tapOn:
+          id: ${output.payment.rewardModalDismissButton}
+      - extendedWaitUntil:
+          notVisible:
+            id: ${output.payment.rewardModalDismissButton}
+          timeout: 10000
+
+# Trata o modal de recompensa caso renderize assincronamente pelo título
+- runFlow:
+    when:
+      visible: ${output.payment.rewardModalTitle}
+    commands:
+      - tapOn:
+          id: ${output.payment.rewardModalDismissButton}
+          text: ${output.payment.rewardModalDismissButtonText}
+      - extendedWaitUntil:
+          notVisible:
+            id: ${output.payment.rewardModalDismissButton}
+          timeout: 10000
+
+# 3. Validação mandatória dos textos de sucesso na tela de confirmação
+- assertVisible:
+    id: ${output.payment.paymentSuccessTitle}
+    text: '(?i)^Pronto!$'
+
+- assertVisible:
+    id: ${output.payment.paymentSuccessTitle}
+    text: '(?i)^Pagamento confirmado$'
+
+# 4. Acionamento do botão específico de fechamento da tela de sucesso
+# Se o modal de avaliação já estiver aberto, não aciona novamente o X; caso contrário, preserva o acionamento
+- runFlow:
+    when:
+      notVisible: ${output.payment.ratingModalTitle}
+    commands:
+      - tapOn:
+          id: ${output.payment.paymentSuccessCloseButton}
+
+# 5. Tratamento condicional robusto de eventual modal de avaliação pós-fechamento
+# Sincronização assíncrona pelo botão de recusa
+- runFlow:
+    when:
+      visible:
+        id: ${output.payment.ratingModalDismissButton}
+        text: ${output.payment.ratingModalDismissButtonText}
+    commands:
+      - tapOn:
+          id: ${output.payment.ratingModalDismissButton}
+          text: ${output.payment.ratingModalDismissButtonText}
+      - extendedWaitUntil:
+          notVisible:
+            id: ${output.payment.ratingModalDismissButton}
+          timeout: 10000
+
+# Sincronização assíncrona complementar pelo título da gaveta de avaliação
+- runFlow:
+    when:
+      visible: ${output.payment.ratingModalTitle}
+    commands:
+      - tapOn:
+          id: ${output.payment.ratingModalDismissButton}
+          text: ${output.payment.ratingModalDismissButtonText}
+      - extendedWaitUntil:
+          notVisible:
+            id: ${output.payment.ratingModalDismissButton}
+          timeout: 10000
+
+# 6. Espera condicional pelo encerramento da tela de confirmação de sucesso
+- extendedWaitUntil:
+    notVisible:
+      id: ${output.payment.paymentSuccessContainer}
+    timeout: 15000
+
+# 7. Tratamento condicional de eventual popup promocional conhecido na Home
+- runFlow:
+    when:
+      visible:
+        id: ${output.home.homePopupCloseButton}
+    commands:
+      - tapOn:
+          id: ${output.home.homePopupCloseButton}
+          optional: true
+      - extendedWaitUntil:
+          notVisible:
+            id: ${output.home.homePopupModal}
+          timeout: 10000
+
+# 8. Validação mandatória do retorno à Home autenticada pelos seletores comprovados
+- extendedWaitUntil:
+    visible:
+      id: ${output.home.homeHeaderContainer}
+    timeout: 15000
+
+- extendedWaitUntil:
+    visible:
+      id: ${output.home.authenticatedIndicator}
+    timeout: 10000
+
+- assertVisible:
+    id: ${output.home.homeHeaderContainer}
+
+- assertVisible:
+    id: ${output.home.authenticatedIndicator}

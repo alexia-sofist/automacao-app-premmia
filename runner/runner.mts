@@ -140,6 +140,60 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
     }
   }
 
+  // Validação mandatória de segurança transacional para o Cenário 33
+  if (scenario.id === '33') {
+    if (!options.allowTestPayment) {
+      throw new ScenarioSelectionError(
+        '[ERRO] O cenario 33 (pagamento transacional) requer explicitamente a autorizacao transacional --allow-test-payment e a opcao --reuse-session para ser executado.',
+        'ALLOW_TEST_PAYMENT_REQUIRED'
+      );
+    }
+    if (!options.reuseSession) {
+      throw new ScenarioSelectionError(
+        '[ERRO] O cenario 33 (pagamento transacional) requer explicitamente a opcao --reuse-session.',
+        'INCOMPATIBLE_OPTIONS'
+      );
+    }
+    if (options.clearState) {
+      throw new ScenarioSelectionError(
+        '[ERRO] Combinacao incompativel: o cenario 33 nao pode ser executado com --clear-state.',
+        'INCOMPATIBLE_OPTIONS'
+      );
+    }
+    if (options.resume) {
+      throw new ScenarioSelectionError(
+        '[ERRO] Combinacao incompativel: o cenario 33 nao e compativel com --resume.',
+        'INCOMPATIBLE_OPTIONS'
+      );
+    }
+    const cardRef = env.TEST_PAYMENT_CARD_REF;
+    if (!cardRef || typeof cardRef !== 'string' || cardRef.trim() === '') {
+      throw new ScenarioSelectionError(
+        '[ERRO] TEST_PAYMENT_CARD_REF obrigatorio mas ausente ou vazio no ambiente para a execucao do cenario 33.',
+        'MISSING_CONFIG'
+      );
+    }
+    const trimmedCardRef = cardRef.trim();
+    if (/\b\d{13,19}\b/.test(trimmedCardRef)) {
+      throw new ScenarioSelectionError(
+        '[ERRO] TEST_PAYMENT_CARD_REF invalido: contem dados financeiros integrais (PAN). Apenas referencias mascaradas sao permitidas.',
+        'INVALID_CARD_REF'
+      );
+    }
+    const MASKED_CARD_PATTERN = /^[A-Za-z0-9]+(?:\s+[A-Za-z0-9]+)*\*\d{4}$/;
+    if (!MASKED_CARD_PATTERN.test(trimmedCardRef)) {
+      throw new ScenarioSelectionError(
+        "[ERRO] TEST_PAYMENT_CARD_REF invalido. Esperado formato mascarado estrito comprovado (ex: 'Visa*1234').",
+        'INVALID_CARD_REF'
+      );
+    }
+  } else if (options.allowTestPayment) {
+    throw new ScenarioSelectionError(
+      '[ERRO] A opcao --allow-test-payment e restrita exclusivamente ao cenario 33.',
+      'INCOMPATIBLE_OPTIONS'
+    );
+  }
+
   // 2. Preflight e resolução de variáveis não sensíveis
   const preflight = runPreflight(scenario.filePath, env, options.clearState || false);
 
@@ -988,6 +1042,10 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
           if (resumePreconditionSatisfied && resumeContract) {
             extraArgs.push('-e', `${resumeContract.envVarName}=true`);
           }
+          if (scenario.id === '33') {
+            extraArgs.push('-e', 'ALLOW_TEST_PAYMENT=true');
+            extraArgs.push('-e', `TEST_PAYMENT_CARD_REF=${env.TEST_PAYMENT_CARD_REF!.trim()}`);
+          }
 
           const scenarioCommand = buildMaestroCommand({
             scenario,
@@ -1008,6 +1066,14 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
             sessionState.provenByRunner = false;
             sessionState.origin = undefined;
             sessionState.trustLost = true;
+
+            if (scenario.id === '33') {
+              console.warn('');
+              console.warn(
+                '[AVISO] Resultado transacional inconclusivo para o Cenário 33. A ausência de confirmação na interface não garante que a cobrança não tenha sido processada. Nenhuma repetição automática será realizada.'
+              );
+              console.warn('');
+            }
 
             const errorResult: RunScenarioResult = {
               scenario,
@@ -1067,6 +1133,14 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
           const safeScenarioCode = typeof scenarioExitCode === 'number' ? scenarioExitCode : 1;
           const isPassed = safeScenarioCode === 0;
           const resultStatus: ScenarioExecutionStatus = isPassed ? 'PASS' : 'FAIL';
+
+          if (scenario.id === '33' && !isPassed) {
+            console.warn('');
+            console.warn(
+              '[AVISO] Resultado transacional inconclusivo para o Cenário 33. A ausência de confirmação na interface não garante que a cobrança não tenha sido processada. Nenhuma repetição automática será realizada.'
+            );
+            console.warn('');
+          }
 
           // Invalida o estado se for logout aprovado (Cenário 13).
           // Uma falha funcional em cenário de pagamento NÃO invalida automaticamente a sessão autenticada.
@@ -1985,6 +2059,42 @@ export async function runSuite(options: RunSuiteOptions): Promise<RunSuiteResult
     }
   }
 
+  // Validação transacional estrita para --allow-test-payment e Cenário 33 na suíte
+  if (options.allowTestPayment) {
+    if (scope !== 'single' || scenarios[0]?.id !== '33') {
+      throw new ScenarioSelectionError(
+        '[ERRO] A opcao --allow-test-payment e compativel exclusivamente com a execucao individual do cenario 33.',
+        'INCOMPATIBLE_OPTIONS'
+      );
+    }
+    if (!options.reuseSession) {
+      throw new ScenarioSelectionError(
+        '[ERRO] A opcao --allow-test-payment requer explicitamente a opcao --reuse-session.',
+        'INCOMPATIBLE_OPTIONS'
+      );
+    }
+    if (options.clearState) {
+      throw new ScenarioSelectionError(
+        '[ERRO] Combinacao incompativel: a opcao --allow-test-payment nao pode ser utilizada juntamente com --clear-state.',
+        'INCOMPATIBLE_OPTIONS'
+      );
+    }
+    if (options.resume) {
+      throw new ScenarioSelectionError(
+        '[ERRO] Combinacao incompativel: a opcao --allow-test-payment nao pode ser utilizada juntamente com --resume.',
+        'INCOMPATIBLE_OPTIONS'
+      );
+    }
+  }
+
+  // Se o Cenário 33 foi selecionado individualmente mas sem a autorização transacional
+  if (scope === 'single' && scenarios[0]?.id === '33' && !options.allowTestPayment) {
+    throw new ScenarioSelectionError(
+      '[ERRO] O cenario 33 (pagamento transacional) requer explicitamente a autorizacao transacional --allow-test-payment e a opcao --reuse-session para ser executado.',
+      'ALLOW_TEST_PAYMENT_REQUIRED'
+    );
+  }
+
   // 2. Identificador único de sessão e diretório de artefatos
   const sessionId = options.sessionId || generateSessionId();
   const sessionDir = path.resolve(projectRoot, 'artifacts', 'results', sessionId);
@@ -2018,6 +2128,9 @@ export async function runSuite(options: RunSuiteOptions): Promise<RunSuiteResult
   if (options.resume) {
     console.log(`Resume:       Sim (--resume)`);
   }
+  if (options.allowTestPayment) {
+    console.log(`AllowPayment: Sim (--allow-test-payment)`);
+  }
   console.log('============================================================');
   console.log('');
 
@@ -2047,6 +2160,7 @@ export async function runSuite(options: RunSuiteOptions): Promise<RunSuiteResult
         clearState: options.clearState,
         reuseSession: options.reuseSession,
         resume: options.resume,
+        allowTestPayment: options.allowTestPayment,
         projectRoot,
         sessionId,
         sessionDir,

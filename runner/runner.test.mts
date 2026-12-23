@@ -1966,11 +1966,11 @@ describe('Marco 05.5 — Reutilização de Sessão e Gerenciamento de Estado', (
 });
 
 describe('Marco 05.2 — Descoberta e Seleção de Cenários (all e tags)', () => {
-  it('deve descobrir e ordenar exatamente os 32 cenários funcionais existentes, excluindo subflows', () => {
+  it('deve descobrir e ordenar exatamente os 33 cenários funcionais existentes, excluindo subflows', () => {
     const scenarios = getAllScenarios(projectRoot);
-    assert.strictEqual(scenarios.length, 32);
+    assert.strictEqual(scenarios.length, 33);
     assert.strictEqual(scenarios[0].id, '01');
-    assert.strictEqual(scenarios[31].id, '32');
+    assert.strictEqual(scenarios[32].id, '33');
 
     // Verifica que IDs estão em ordem crescente estrita
     for (let i = 0; i < scenarios.length; i++) {
@@ -4602,6 +4602,357 @@ describe('Evolução do Gerenciamento de Sessão — --reuse-session', () => {
         } finally {
           console.log = originalLog;
         }
+      }
+    });
+  });
+
+  describe('Marco C — Proteção Transacional e Cenário 33', () => {
+    it('deve aceitar o cenário 33 com autorização válida e repassar parâmetros ao Maestro', async () => {
+      const capturedCommands: Array<{ yaml: string; args: string[] }> = [];
+      const mockSpawn = (_cmd: string, args: string[]) => {
+        const yaml = path.basename(args[args.length - 1]);
+        capturedCommands.push({ yaml, args: [...args] });
+        return createMockChildProcess({ exitCode: 0 });
+      };
+      const mockFetch = createMockFetch('654321', false, 200);
+
+      const originalLog = console.log;
+      console.log = () => {};
+      try {
+        const result = await runScenario({
+          target: '33',
+          reuseSession: true,
+          allowTestPayment: true,
+          projectRoot,
+          sessionId: 'test_scenario_33_authorized',
+          env: {
+            ...dummySuiteEnv,
+            TEST_PAYMENT_CARD_REF: 'Visa*1234',
+          },
+          spawnFn: mockSpawn as any,
+          fetchFn: mockFetch as any,
+          sessionState: { status: 'UNKNOWN' },
+        });
+
+        assert.strictEqual(result.status, 'PASS');
+        assert.strictEqual(result.exitCode, 0);
+        assert.ok(capturedCommands.length >= 2);
+        const lastCmd = capturedCommands[capturedCommands.length - 1];
+        assert.strictEqual(lastCmd.yaml, '33-validate-successful-manual-card-payment.yaml');
+        assert.ok(lastCmd.args.includes('ALLOW_TEST_PAYMENT=true'));
+        assert.ok(lastCmd.args.includes('TEST_PAYMENT_CARD_REF=Visa*1234'));
+      } finally {
+        console.log = originalLog;
+      }
+    });
+
+    it('deve aceitar o cenário 33 via runSuite com autorização válida', async () => {
+      const mockSpawn = () => createMockChildProcess({ exitCode: 0 });
+      const mockFetch = createMockFetch('654321', false, 200);
+
+      const originalLog = console.log;
+      console.log = () => {};
+      try {
+        const result = await runSuite({
+          target: '33',
+          reuseSession: true,
+          allowTestPayment: true,
+          projectRoot,
+          sessionId: 'test_suite_33_authorized',
+          env: {
+            ...dummySuiteEnv,
+            TEST_PAYMENT_CARD_REF: 'Visa*1234',
+          },
+          spawnFn: mockSpawn as any,
+          fetchFn: mockFetch as any,
+        });
+
+        assert.strictEqual(result.status, 'PASS');
+        assert.strictEqual(result.exitCode, 0);
+        assert.strictEqual(result.results.length, 1);
+        assert.strictEqual(result.results[0].scenario.id, '33');
+      } finally {
+        console.log = originalLog;
+      }
+    });
+
+    it('deve rejeitar o cenário 33 sem autorização explícita ou sem referência de cartão', async () => {
+      // Rejeição via parseCliArgs sem --allow-test-payment
+      assert.throws(
+        () => parseCliArgs(['33', '--reuse-session']),
+        (err: any) =>
+          err instanceof ScenarioSelectionError && err.code === 'ALLOW_TEST_PAYMENT_REQUIRED'
+      );
+
+      // Rejeição via runScenario sem allowTestPayment
+      await assert.rejects(
+        async () => {
+          await runScenario({
+            target: '33',
+            reuseSession: true,
+            allowTestPayment: false,
+            projectRoot,
+            env: { ...dummySuiteEnv, TEST_PAYMENT_CARD_REF: 'Visa*1234' },
+          });
+        },
+        (err: any) =>
+          err instanceof ScenarioSelectionError && err.code === 'ALLOW_TEST_PAYMENT_REQUIRED'
+      );
+
+      // Rejeição via runScenario com TEST_PAYMENT_CARD_REF ausente
+      await assert.rejects(
+        async () => {
+          await runScenario({
+            target: '33',
+            reuseSession: true,
+            allowTestPayment: true,
+            projectRoot,
+            env: { ...dummySuiteEnv, TEST_PAYMENT_CARD_REF: '' },
+          });
+        },
+        (err: any) =>
+          err instanceof ScenarioSelectionError && err.code === 'MISSING_CONFIG'
+      );
+
+      // Rejeição via runScenario com TEST_PAYMENT_CARD_REF contendo dados financeiros integrais (PAN)
+      await assert.rejects(
+        async () => {
+          await runScenario({
+            target: '33',
+            reuseSession: true,
+            allowTestPayment: true,
+            projectRoot,
+            env: { ...dummySuiteEnv, TEST_PAYMENT_CARD_REF: '4111111111111234' },
+          });
+        },
+        (err: any) =>
+          err instanceof ScenarioSelectionError && err.code === 'INVALID_CARD_REF'
+      );
+
+      // Rejeição via runScenario com TEST_PAYMENT_CARD_REF em formato genérico ou inválido
+      await assert.rejects(
+        async () => {
+          await runScenario({
+            target: '33',
+            reuseSession: true,
+            allowTestPayment: true,
+            projectRoot,
+            env: { ...dummySuiteEnv, TEST_PAYMENT_CARD_REF: 'Visa*' },
+          });
+        },
+        (err: any) =>
+          err instanceof ScenarioSelectionError && err.code === 'INVALID_CARD_REF'
+      );
+
+      // Rejeição via runSuite sem allowTestPayment
+      await assert.rejects(
+        async () => {
+          await runSuite({
+            target: '33',
+            reuseSession: true,
+            allowTestPayment: false,
+            projectRoot,
+            env: { ...dummySuiteEnv, TEST_PAYMENT_CARD_REF: 'Visa*1234' },
+          });
+        },
+        (err: any) =>
+          err instanceof ScenarioSelectionError && err.code === 'ALLOW_TEST_PAYMENT_REQUIRED'
+      );
+    });
+
+    it('deve rejeitar a autorização transacional em combinações inválidas', async () => {
+      // Rejeição sem --reuse-session
+      assert.throws(
+        () => parseCliArgs(['33', '--allow-test-payment']),
+        (err: any) => err instanceof ScenarioSelectionError && err.code === 'INCOMPATIBLE_OPTIONS'
+      );
+
+      // Rejeição com --clear-state
+      assert.throws(
+        () => parseCliArgs(['33', '--reuse-session', '--allow-test-payment', '--clear-state']),
+        (err: any) => err instanceof ScenarioSelectionError && err.code === 'INCOMPATIBLE_OPTIONS'
+      );
+
+      // Rejeição com --resume
+      assert.throws(
+        () => parseCliArgs(['33', '--reuse-session', '--allow-test-payment', '--resume']),
+        (err: any) => err instanceof ScenarioSelectionError && err.code === 'INCOMPATIBLE_OPTIONS'
+      );
+
+      // Rejeição com --ids
+      assert.throws(
+        () => parseCliArgs(['--ids', '33', '--reuse-session', '--allow-test-payment']),
+        (err: any) => err instanceof ScenarioSelectionError && err.code === 'INCOMPATIBLE_OPTIONS'
+      );
+
+      // Rejeição com --tag
+      assert.throws(
+        () => parseCliArgs(['--tag', 'payment', '--reuse-session', '--allow-test-payment']),
+        (err: any) => err instanceof ScenarioSelectionError && err.code === 'INCOMPATIBLE_OPTIONS'
+      );
+
+      // Rejeição com all
+      assert.throws(
+        () => parseCliArgs(['all', '--reuse-session', '--allow-test-payment']),
+        (err: any) => err instanceof ScenarioSelectionError && err.code === 'INCOMPATIBLE_OPTIONS'
+      );
+
+      // Rejeição com outro cenário (ex: 22)
+      assert.throws(
+        () => parseCliArgs(['22', '--reuse-session', '--allow-test-payment']),
+        (err: any) => err instanceof ScenarioSelectionError && err.code === 'INCOMPATIBLE_OPTIONS'
+      );
+
+      // Rejeição em runScenario quando allowTestPayment é passado para cenário diferente de 33
+      await assert.rejects(
+        async () => {
+          await runScenario({
+            target: '22',
+            reuseSession: true,
+            allowTestPayment: true,
+            projectRoot,
+            env: dummySuiteEnv,
+          });
+        },
+        (err: any) => err instanceof ScenarioSelectionError && err.code === 'INCOMPATIBLE_OPTIONS'
+      );
+    });
+
+    it('deve excluir explicitamente o cenário 33 das seleções convencionais (all e --tag)', () => {
+      const originalLog = console.log;
+      console.log = () => {};
+      try {
+        // Seleção por all
+        const allSelection = resolveScenarioSelection({ target: 'all', projectRoot });
+        assert.strictEqual(
+          allSelection.scenarios.some((s) => s.id === '33'),
+          false,
+          'Cenário 33 NÃO deve estar presente na seleção all'
+        );
+
+        // Seleção por tag 'payment'
+        const tagPaymentSelection = resolveScenarioSelection({ tag: 'payment', projectRoot });
+        assert.strictEqual(
+          tagPaymentSelection.scenarios.some((s) => s.id === '33'),
+          false,
+          'Cenário 33 NÃO deve estar presente na seleção por tag payment'
+        );
+
+        // Seleção por tag 'manual-payment'
+        const tagManualSelection = resolveScenarioSelection({ tag: 'manual-payment', projectRoot });
+        assert.strictEqual(
+          tagManualSelection.scenarios.some((s) => s.id === '33'),
+          false,
+          'Cenário 33 NÃO deve estar presente na seleção por tag manual-payment'
+        );
+
+        // Seleção direta por selectScenariosByTag
+        const tagDirect = selectScenariosByTag('payment', projectRoot);
+        assert.strictEqual(
+          tagDirect.some((s) => s.id === '33'),
+          false,
+          'Cenário 33 NÃO deve ser retornado por selectScenariosByTag'
+        );
+      } finally {
+        console.log = originalLog;
+      }
+    });
+
+    it('deve rejeitar listas --ids que incluam o cenário 33', () => {
+      // Apenas 33
+      assert.throws(
+        () => selectScenariosByIds('33', projectRoot),
+        (err: any) =>
+          err instanceof ScenarioSelectionError && err.code === 'TRANSACTIONAL_SCENARIO_NOT_ALLOWED'
+      );
+
+      // 33 no meio ou final da lista
+      assert.throws(
+        () => selectScenariosByIds('22, 33', projectRoot),
+        (err: any) =>
+          err instanceof ScenarioSelectionError && err.code === 'TRANSACTIONAL_SCENARIO_NOT_ALLOWED'
+      );
+      assert.throws(
+        () => selectScenariosByIds('33, 24', projectRoot),
+        (err: any) =>
+          err instanceof ScenarioSelectionError && err.code === 'TRANSACTIONAL_SCENARIO_NOT_ALLOWED'
+      );
+    });
+
+    it('deve preservar os contratos e comportamentos dos cenários anteriores', () => {
+      const maxDiscovered = getAllScenarios(projectRoot).length;
+      // Normalização de alvos anteriores
+      assert.strictEqual(validateScenarioTarget('22', maxDiscovered), '22');
+      assert.strictEqual(validateScenarioTarget('01', maxDiscovered), '01');
+
+      // Seleção por IDs anteriores preservada
+      const idsSelection = selectScenariosByIds('22, 24, 29', projectRoot);
+      assert.deepStrictEqual(
+        idsSelection.map((s) => s.id),
+        ['22', '24', '29']
+      );
+
+      // Elegibilidade de retomada mantida para cenários cadastrados e negada para o 33
+      assert.strictEqual(isScenarioEligibleForResume('22'), true);
+      assert.strictEqual(isScenarioEligibleForResume('33'), false);
+      assert.strictEqual(getResumeContract('33'), undefined);
+    });
+
+    it('não deve realizar reexecução automática após resultado transacional inconclusivo', async () => {
+      const capturedCommands: Array<{ yaml: string; args: string[] }> = [];
+      const mockSpawn = (_cmd: string, args: string[]) => {
+        const yaml = path.basename(args[args.length - 1]);
+        capturedCommands.push({ yaml, args: [...args] });
+        // Home passa, mas cenário 33 falha (exit code 1)
+        if (yaml === '33-validate-successful-manual-card-payment.yaml') {
+          return createMockChildProcess({ exitCode: 1 });
+        }
+        return createMockChildProcess({ exitCode: 0 });
+      };
+      const mockFetch = createMockFetch('654321', false, 200);
+
+      const originalLog = console.log;
+      const originalWarn = console.warn;
+      let warnCalled = false;
+      console.log = () => {};
+      console.warn = (msg?: any) => {
+        if (typeof msg === 'string' && msg.includes('Resultado transacional inconclusivo')) {
+          warnCalled = true;
+        }
+      };
+
+      try {
+        const result = await runScenario({
+          target: '33',
+          reuseSession: true,
+          allowTestPayment: true,
+          projectRoot,
+          sessionId: 'test_scenario_33_failure_no_retry',
+          env: {
+            ...dummySuiteEnv,
+            TEST_PAYMENT_CARD_REF: 'Visa*1234',
+          },
+          spawnFn: mockSpawn as any,
+          fetchFn: mockFetch as any,
+          sessionState: { status: 'UNKNOWN' },
+        });
+
+        assert.strictEqual(result.status, 'FAIL');
+        assert.strictEqual(result.exitCode, 1);
+        assert.strictEqual(warnCalled, true, 'Deve emitir aviso de resultado transacional inconclusivo');
+
+        // Confirma que o cenário 33 foi executado exatamente UMA vez (sem repetição automática)
+        const executionsOf33 = capturedCommands.filter(
+          (c) => c.yaml === '33-validate-successful-manual-card-payment.yaml'
+        );
+        assert.strictEqual(
+          executionsOf33.length,
+          1,
+          'Cenário 33 não deve ser reexecutado automaticamente após falha'
+        );
+      } finally {
+        console.log = originalLog;
+        console.warn = originalWarn;
       }
     });
   });

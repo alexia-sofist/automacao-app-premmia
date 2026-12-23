@@ -87,9 +87,49 @@ output.payment = {
   checkoutTotalText: 'checkout-footer-total-text',
   checkoutPayButton: 'checkout-footer-pay-button',
   checkoutPaymentMethodItem: 'payment-method-item-container',
+  checkoutPaymentMethodButton: 'payment-method-item-button',
+  checkoutPaymentMethodMiddleContent: 'payment-method-item-middle-content-container',
+  checkoutPaymentMethodChangeButton: 'payment-method-item-change-method-button',
+  checkoutVoucherSwitch: 'voucher-switch',
 
   // Modal de Confirmação de Cancelamento do Checkout (Cenário 29)
   checkoutCancelConfirmationTitle: '.*Tem certeza que deseja cancelar.*',
   checkoutCancelConfirmationNegativeButton: '^Não$',
-  checkoutCancelConfirmationPositiveButton: '^Sim, cancelar$'
+  checkoutCancelConfirmationPositiveButton: '^Sim, cancelar$',
+
+  // Tela de Seleção de Meios de Pagamento (Alterar Meio de Pagamento)
+  paymentMethodsTitle: '(?i)^Meios de pagamento$',
+  paymentMethodsSubtitle: '(?i)^Escolha um meio de pagamento$',
+  paymentMethodItemCreditCard: 'payment-method-item-credit-card',
+  paymentMethodItemCreditCardRadio: 'payment-method-item-credit-card-radio',
+  paymentMethodsContinueButton: 'payment-methods-stack-button',
+
+  // Tela de Confirmação e Sucesso do Pagamento
+  paymentSuccessContainer: 'success-template-container',
+  paymentSuccessTitle: 'checkout-success-title',
+  paymentSuccessCloseButton: 'checkout-success-close-button',
+
+  // Modais Condicionais Pós-Pagamento
+  rewardModalTitle: '(?i).*caixas para abrir.*',
+  rewardModalDismissButton: 'bottom-drawer-action-button-0',
+  rewardModalDismissButtonText: '(?i)^Agora n[aã]o$',
+  ratingModalTitle: '(?i)^Gostaria de avaliar\\?$',
+  ratingModalDismissButton: 'bottom-drawer-action-button-0',
+  ratingModalDismissButtonText: '(?i)^N[aã]o,\\s*obrigado$',
+
+  // Funções Utilitárias de Identificação Literal e Validação Estrita do Cartão de Teste
+  escapeCardReference: function(ref) {
+    if (!ref || typeof ref !== 'string') return '';
+    return ref.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  },
+  formatCardPattern: function(ref) {
+    if (!ref || typeof ref !== 'string') return '';
+    return '^(?i)' + ref.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$';
+  },
+  validateCardReferenceFormat: function(ref) {
+    if (!ref || typeof ref !== 'string') return false;
+    var trimmed = ref.trim();
+    if (/\b\d{13,19}\b/.test(trimmed)) return false;
+    return /^[A-Za-z0-9]+(?:\s+[A-Za-z0-9]+)*\*\d{4}$/.test(trimmed);
+  }
 };

@@ -1,0 +1,130 @@
+appId: com.brapp.work
+---
+# ==============================================================================
+# Subflow: Garantia e Seleção do Cartão de Teste no Checkout (Jornada Manual)
+# - Trata TEST_PAYMENT_CARD_REF como texto literal com metacaracteres escapados e
+#   delimitação estrita de correspondência completa (formatCardPattern).
+# - Rejeita formatos não mascarados ou contendo dados financeiros integrais (PAN).
+# - Comprova a unicidade do cartão por índices nativos (index: 0 e index: 1).
+# - Se não selecionado, acessa "Alterar", seleciona o cartão unívoco, confirma e
+#   reexecuta a validação compartilhada do resumo da compra.
+# - Valida os três valores financeiros independentemente: valor do item, total e
+#   o valor atribuído especificamente ao cartão na hierarquia (below / leftOf).
+# - Impede o avanço para Pagar diante de qualquer divergência.
+# ==============================================================================
+
+# Inicialização dos seletores nos Page Objects caso ainda não carregados
+- runFlow:
+    when:
+      true: ${typeof output === 'undefined' || typeof output.payment === 'undefined'}
+    file: load-pages.yaml
+
+# 1. Validação estrita de pré-requisito e formatação literal da referência do cartão
+- assertTrue: ${typeof TEST_PAYMENT_CARD_REF === 'string' && output.payment.validateCardReferenceFormat(TEST_PAYMENT_CARD_REF)}
+- assertTrue: ${typeof EXPECTED_AMOUNT_PATTERN === 'string' && EXPECTED_AMOUNT_PATTERN.trim().length > 0}
+
+# Gera o padrão regex literal delimitado estritamente para o cartão
+- evalScript: ${output.cardPattern = output.payment.formatCardPattern(TEST_PAYMENT_CARD_REF)}
+
+# 2. Espera condicional pelo carregamento da tela de Checkout
+- extendedWaitUntil:
+    visible: ${output.payment.checkoutTitle}
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.payment.checkoutOrderSummary}
+
+# 3. Se o cartão autorizado NÃO estiver visível no Checkout, altera o meio de pagamento
+- runFlow:
+    when:
+      notVisible: ${output.cardPattern}
+    commands:
+      # Acessa a tela de seleção de meios de pagamento via botão Alterar
+      - assertVisible:
+          id: ${output.payment.checkoutPaymentMethodChangeButton}
+
+      - tapOn:
+          id: ${output.payment.checkoutPaymentMethodChangeButton}
+
+      # Aguarda a tela de Meios de Pagamento
+      - extendedWaitUntil:
+          visible: ${output.payment.paymentMethodsTitle}
+          timeout: 15000
+
+      - assertVisible: ${output.payment.paymentMethodsSubtitle}
+
+      # Comprova a unicidade do cartão autorizado entre os elementos exibidos
+      # index: 0 deve ser visível (pelo menos um) e index: 1 NÃO deve ser visível (no máximo um)
+      - assertVisible:
+          text: ${output.cardPattern}
+          index: 0
+
+      - assertNotVisible:
+          text: ${output.cardPattern}
+          index: 1
+
+      # Seleciona o cartão de teste autorizado com base na referência unívoca
+      - tapOn:
+          text: ${output.cardPattern}
+
+      # Confirma a seleção no botão Continuar
+      - assertVisible:
+          id: ${output.payment.paymentMethodsContinueButton}
+          enabled: true
+
+      - tapOn:
+          id: ${output.payment.paymentMethodsContinueButton}
+
+      # Aguarda o retorno à tela de Finalizar Pagamento
+      - extendedWaitUntil:
+          visible: ${output.payment.checkoutTitle}
+          timeout: 15000
+
+      # Reutiliza a validação compartilhada do resumo da compra após a alteração do meio de pagamento
+      - runFlow:
+          file: validate-manual-checkout-summary.yaml
+          env:
+            EXPECTED_AMOUNT_PATTERN: ${EXPECTED_AMOUNT_PATTERN}
+
+# 4. Revalidação mandatória da identificação do cartão no Checkout:
+# Comprova a unicidade do cartão selecionado no Checkout
+- assertVisible:
+    text: ${output.cardPattern}
+    index: 0
+
+- assertNotVisible:
+    text: ${output.cardPattern}
+    index: 1
+
+# 5. Validação financeira independente dos três valores:
+# a) Valor atribuído especificamente ao cartão autorizado (comprovado no container do meio de pagamento)
+- assertVisible:
+    id: ${output.payment.checkoutPaymentMethodItem}
+    containsDescendants:
+      - text: ${output.cardPattern}
+      - text: ${EXPECTED_AMOUNT_PATTERN}
+
+# b) Valor do item da compra no resumo (R$ 50,00)
+- assertVisible:
+    id: ${output.payment.checkoutOrderItemValue}
+    text: ${EXPECTED_AMOUNT_PATTERN}
+
+# c) Valor total no rodapé da compra (R$ 50,00)
+- assertVisible:
+    id: ${output.payment.checkoutTotalText}
+    text: ${EXPECTED_AMOUNT_PATTERN}
+
+# 6. Garantia de que saldo Premmia não está sendo debitado
+- runFlow:
+    when:
+      visible:
+        id: ${output.payment.checkoutVoucherSwitch}
+        checked: true
+    commands:
+      - tapOn:
+          id: ${output.payment.checkoutVoucherSwitch}
+
+# 7. Validação mandatória de habilitação do botão Pagar
+- assertVisible:
+    id: ${output.payment.checkoutPayButton}
+    enabled: true

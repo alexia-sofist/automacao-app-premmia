@@ -1,0 +1,78 @@
+appId: com.brapp.work
+tags:
+  - payment
+  - manual-payment
+  - requires-otp
+  - positive
+  - transactional
+---
+# ==============================================================================
+# Cenário 33 — Pagamento Manual de Abastecimento com Cartão de Teste
+# Valida a jornada completa de pagamento manual com cartão de teste autorizado:
+# - Verificação da autorização transacional e referência do cartão antes da jornada
+# - Navegação compartilhada até a tela de valor (selecionando dinamicamente produto disponível)
+# - Inserção de valor válido de R$ 50,00 via atalho
+# - Avanço para o Checkout e validação do resumo da compra
+# - Verificação e seleção do cartão de teste autorizado (TEST_PAYMENT_CARD_REF)
+# - Revalidação dos valores e autorização imediatamente antes do pagamento
+# - Acionamento único do botão Pagar com retryTapIfNoChange: false
+# - Validação da tela de sucesso, tratamento de modais e retorno à Home autenticada
+# ==============================================================================
+
+# Passo 1: Inicialização dos seletores nos Page Objects
+- runFlow: ../../subflows/load-pages.yaml
+
+# Passo 2: Verificação mandatória da autorização transacional e validação estrita do formato do cartão
+- assertTrue: ${typeof ALLOW_TEST_PAYMENT === 'string' && ALLOW_TEST_PAYMENT === 'true'}
+- assertTrue: ${typeof TEST_PAYMENT_CARD_REF === 'string' && output.payment.validateCardReferenceFormat(TEST_PAYMENT_CARD_REF)}
+
+# Passo 3: Navegação compartilhada até a tela de valor (sem permitir retomada por variável herdada)
+- runFlow:
+    file: ../../subflows/navigate-to-payment-value.yaml
+    env:
+      RESUME_AT_PRODUCTS: 'false'
+
+# Passo 4: Seleção de valor válido via atalho (+50 -> R$ 50,00)
+- tapOn:
+    id: ${output.payment.shortcutButton50}
+
+- assertVisible:
+    id: ${output.payment.amountInput}
+    text: '^R\$\s*50,00$'
+
+# Passo 5: Confirmação da habilitação e acionamento do botão Continuar
+- assertVisible:
+    id: ${output.payment.amountContinueButton}
+    enabled: true
+
+- tapOn:
+    id: ${output.payment.amountContinueButton}
+
+# Passo 6: Validação do resumo de compra no Checkout
+- runFlow:
+    file: ../../subflows/validate-manual-checkout-summary.yaml
+    env:
+      EXPECTED_AMOUNT_PATTERN: '^R\$\s*50,00$'
+
+# Passo 7: Garantia e validação do meio de pagamento com cartão de teste autorizado
+- runFlow:
+    file: ../../subflows/ensure-manual-card-payment-method.yaml
+    env:
+      EXPECTED_AMOUNT_PATTERN: '^R\$\s*50,00$'
+      TEST_PAYMENT_CARD_REF: ${TEST_PAYMENT_CARD_REF}
+
+# Passo 8: Revalidação mandatória da autorização transacional e formato imediatamente antes de Pagar
+- assertTrue: ${typeof ALLOW_TEST_PAYMENT === 'string' && ALLOW_TEST_PAYMENT === 'true'}
+- assertTrue: ${typeof TEST_PAYMENT_CARD_REF === 'string' && output.payment.validateCardReferenceFormat(TEST_PAYMENT_CARD_REF)}
+
+# Passo 9: Validação da habilitação do botão Pagar e acionamento único sem repetição
+- assertVisible:
+    id: ${output.payment.checkoutPayButton}
+    enabled: true
+
+- tapOn:
+    id: ${output.payment.checkoutPayButton}
+    retryTapIfNoChange: false
+
+# Passo 10: Validação de sucesso do pagamento, tratamento de modais e retorno à Home autenticada
+- runFlow: ../../subflows/validate-payment-success-and-return-home.yaml

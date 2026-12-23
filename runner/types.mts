@@ -63,6 +63,7 @@ export interface RunScenarioOptions {
   clearState?: boolean;
   reuseSession?: boolean;
   resume?: boolean;
+  allowTestPayment?: boolean;
   projectRoot?: string;
   sessionId?: string;
   sessionDir?: string;
@@ -134,6 +135,7 @@ export interface RunSuiteOptions {
   clearState?: boolean;
   reuseSession?: boolean;
   resume?: boolean;
+  allowTestPayment?: boolean;
   projectRoot?: string;
   sessionId?: string;
   spawnFn?: SpawnFunction;

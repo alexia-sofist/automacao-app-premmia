@@ -57,6 +57,7 @@ export const CONTROLLED_SCENARIOS: Record<string, string> = {
   '30': '30-validate-distant-gas-station',
   '31': '31-validate-multiple-nearby-gas-stations',
   '32': '32-validate-single-nearby-gas-station',
+  '33': '33-validate-successful-manual-card-payment',
 };
 
 /**
@@ -327,7 +328,7 @@ export function generateExecutionSummaryJson(results: RunScenarioResult[]): Exec
 
         return {
           name: stepInfo.name,
-          description: typeof st.description === 'string' && st.description ? st.description : stepInfo.description,
+          description: stepInfo.description,
           status: stepStatus,
           exitCode: typeof st.exitCode === 'number' ? st.exitCode : null,
           ...(validStepCategory ? { failureCategory: validStepCategory } : {}),
