@@ -61,6 +61,96 @@ appId: com.brapp.work
     id: ${output.payment.paymentSuccessTitle}
     text: '(?i)^Pagamento confirmado$'
 
+# 3.1. Validação detalhada do comprovante de pagamento parcial quando solicitada
+- runFlow:
+    when:
+      true: ${typeof VALIDATE_PARTIAL_PAYMENT_RECEIPT !== 'undefined' && VALIDATE_PARTIAL_PAYMENT_RECEIPT === 'true'}
+    commands:
+      # Validação da seção Sua compra (produto e valor original)
+      - assertVisible: ${output.payment.paymentSuccessYourPurchaseTitle}
+      - assertVisible: ${EXPECTED_PRODUCT_NAME}
+      - assertVisible: ${EXPECTED_PURCHASE_AMOUNT_PATTERN}
+
+      # Validação da seção Pagou com (associação relacional estrita entre meio e valor na mesma linha)
+      - assertVisible: ${output.payment.paymentSuccessPaidWithTitle}
+
+      # Associação relacional: Saldo Premmia à esquerda e seu respectivo valor abatido à direita na mesma linha
+      - assertVisible: ${output.payment.paymentSuccessPremmiaBalanceLabel}
+
+      - assertVisible:
+          text: ${EXPECTED_BALANCE_AMOUNT_PATTERN}
+          rightOf: ${output.payment.paymentSuccessPremmiaBalanceLabel}
+
+      # Associação relacional: Cartão de teste à esquerda e seu respectivo valor restante pago à direita na mesma linha
+      - assertVisible: ${EXPECTED_CARD_PATTERN}
+
+      - assertVisible:
+          text: ${EXPECTED_CARD_AMOUNT_PATTERN}
+          rightOf: ${EXPECTED_CARD_PATTERN}
+
+# 3.2. Validação detalhada do comprovante de pagamento exclusivo com Saldo Premmia quando solicitada
+- runFlow:
+    when:
+      true: ${typeof VALIDATE_FULL_BALANCE_PAYMENT_RECEIPT !== 'undefined' && VALIDATE_FULL_BALANCE_PAYMENT_RECEIPT === 'true'}
+    commands:
+      # Validação da seção Sua compra (produto e valor original)
+      - assertVisible: ${output.payment.paymentSuccessYourPurchaseTitle}
+      - assertVisible: ${EXPECTED_PRODUCT_NAME}
+      - assertVisible: ${EXPECTED_PURCHASE_AMOUNT_PATTERN}
+
+      # Validação da seção Pagou com
+      - assertVisible: ${output.payment.paymentSuccessPaidWithTitle}
+
+      # Associação relacional: Saldo Premmia à esquerda e seu respectivo valor integral à direita na mesma linha
+      - assertVisible: ${output.payment.paymentSuccessPremmiaBalanceLabel}
+
+      - assertVisible:
+          text: ${EXPECTED_PURCHASE_AMOUNT_PATTERN}
+          rightOf: ${output.payment.paymentSuccessPremmiaBalanceLabel}
+
+      # Associação relacional: Cartão de teste à esquerda e valor zerado R$ 0,00 à direita na mesma linha
+      - assertVisible: ${EXPECTED_CARD_PATTERN}
+
+      - assertVisible:
+          text: '^R\$\s*0,00$'
+          rightOf: ${EXPECTED_CARD_PATTERN}
+
+# 3.3. Validação detalhada do comprovante de pagamento exclusivo com Cartão de Teste (saldo zero) quando solicitada
+- runFlow:
+    when:
+      true: ${typeof VALIDATE_CARD_ONLY_PAYMENT_RECEIPT !== 'undefined' && VALIDATE_CARD_ONLY_PAYMENT_RECEIPT === 'true'}
+    commands:
+      # Validação da seção Sua compra (produto e valor original)
+      - assertVisible: ${output.payment.paymentSuccessYourPurchaseTitle}
+      - assertVisible: ${EXPECTED_PRODUCT_NAME}
+      - assertVisible: ${EXPECTED_PURCHASE_AMOUNT_PATTERN}
+
+      # Validação da seção Pagou com
+      - assertVisible: ${output.payment.paymentSuccessPaidWithTitle}
+
+      # Associação relacional: Cartão de teste à esquerda e seu respectivo valor integral à direita na mesma linha
+      - assertVisible: ${EXPECTED_CARD_PATTERN}
+
+      - assertVisible:
+          text: ${EXPECTED_PURCHASE_AMOUNT_PATTERN}
+          rightOf: ${EXPECTED_CARD_PATTERN}
+
+      # Consistência financeira condicional: se o Saldo Premmia estiver visível no comprovante, exige valor de R$ 0,00
+      - runFlow:
+          when:
+            visible: ${output.payment.paymentSuccessPremmiaBalanceLabel}
+          commands:
+            - assertVisible:
+                text: '^R\$\s*0,00$'
+                rightOf: ${output.payment.paymentSuccessPremmiaBalanceLabel}
+
+# 3.4. Validação mandatória de que o comprovante foi avaliado por uma das condições esperadas
+- runFlow:
+    when:
+      true: ${typeof VALIDATE_ADAPTIVE_RECEIPT_REQUIRED !== 'undefined' && VALIDATE_ADAPTIVE_RECEIPT_REQUIRED === 'true'}
+    commands:
+      - assertTrue: ${(typeof VALIDATE_CARD_ONLY_PAYMENT_RECEIPT !== 'undefined' && VALIDATE_CARD_ONLY_PAYMENT_RECEIPT === 'true') || (typeof VALIDATE_PARTIAL_PAYMENT_RECEIPT !== 'undefined' && VALIDATE_PARTIAL_PAYMENT_RECEIPT === 'true') || (typeof VALIDATE_FULL_BALANCE_PAYMENT_RECEIPT !== 'undefined' && VALIDATE_FULL_BALANCE_PAYMENT_RECEIPT === 'true')}
+
 # 4. Acionamento do botão específico de fechamento da tela de sucesso
 # Se o modal de avaliação já estiver aberto, não aciona novamente o X; caso contrário, preserva o acionamento
 - runFlow:

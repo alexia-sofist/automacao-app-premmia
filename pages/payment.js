@@ -90,6 +90,8 @@ output.payment = {
   checkoutPaymentMethodButton: 'payment-method-item-button',
   checkoutPaymentMethodMiddleContent: 'payment-method-item-middle-content-container',
   checkoutPaymentMethodChangeButton: 'payment-method-item-change-method-button',
+  checkoutPaymentMethodDescriptionText: 'payment-method-item-description-text',
+  checkoutPremmiaBalanceLabel: '(?i)^Saldo Premmia$',
   checkoutVoucherSwitch: 'voucher-switch',
 
   // Modal de Confirmação de Cancelamento do Checkout (Cenário 29)
@@ -108,6 +110,9 @@ output.payment = {
   paymentSuccessContainer: 'success-template-container',
   paymentSuccessTitle: 'checkout-success-title',
   paymentSuccessCloseButton: 'checkout-success-close-button',
+  paymentSuccessYourPurchaseTitle: '(?i)^Sua compra$',
+  paymentSuccessPaidWithTitle: '(?i)^Pagou com$',
+  paymentSuccessPremmiaBalanceLabel: '(?i)^Saldo Premmia$',
 
   // Modais Condicionais Pós-Pagamento
   rewardModalTitle: '(?i).*caixas para abrir.*',
@@ -131,5 +136,91 @@ output.payment = {
     var trimmed = ref.trim();
     if (/\b\d{13,19}\b/.test(trimmed)) return false;
     return /^[A-Za-z0-9]+(?:\s+[A-Za-z0-9]+)*\*\d{4}$/.test(trimmed);
+  },
+
+  // Funções Utilitárias de Tratamento Monetário em Centavos Inteiros (Cenário 35)
+  parseCurrencyToCents: function(text) {
+    if (!text || typeof text !== 'string') return 0;
+    var match = text.match(/R\$\s*(\d{1,3}(?:\.\d{3})*|\d+)[,\.](\d{2})/);
+    if (!match) return 0;
+    var integerPart = match[1].replace(/\./g, '');
+    var centsPart = match[2];
+    return parseInt(integerPart, 10) * 100 + parseInt(centsPart, 10);
+  },
+  formatCentsToCurrency: function(cents) {
+    if (typeof cents !== 'number' || isNaN(cents) || cents < 0) return 'R$ 0,00';
+    var integerPart = Math.floor(cents / 100);
+    var centsPart = cents % 100;
+    var centsStr = centsPart < 10 ? '0' + centsPart : String(centsPart);
+    var intFormatted = integerPart.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+    return 'R$ ' + intFormatted + ',' + centsStr;
+  },
+  formatCentsToPattern: function(cents) {
+    if (typeof cents !== 'number' || isNaN(cents) || cents < 0) return '^R\\$\\s*0,00$';
+    var integerPart = Math.floor(cents / 100);
+    var centsPart = cents % 100;
+    var centsStr = centsPart < 10 ? '0' + centsPart : String(centsPart);
+    var intFormatted = integerPart.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '\\.');
+    return '^R\\$\\s*' + intFormatted + ',' + centsStr + '$';
+  },
+  validateAvailableBalanceDescription: function(text) {
+    if (!text || typeof text !== 'string') return false;
+    return /Total\s+dispon[ií]vel:\s*R\$\s*(\d{1,3}(?:\.\d{3})*|\d+)[,\.](\d{2})/i.test(text.trim());
+  },
+  parsePremmiaAvailableBalanceToCents: function(text) {
+    if (!text || typeof text !== 'string') return null;
+    var match = text.match(/Total\s+dispon[ií]vel:\s*R\$\s*(\d{1,3}(?:\.\d{3})*|\d+)[,\.](\d{2})/i);
+    if (!match) return null;
+    var integerPart = match[1].replace(/\./g, '');
+    var centsPart = match[2];
+    return parseInt(integerPart, 10) * 100 + parseInt(centsPart, 10);
+  },
+  formatCentsToDescriptionPattern: function(cents) {
+    if (typeof cents !== 'number' || isNaN(cents) || cents < 0) return '(?i)^Total\\s+dispon[ií]vel:\\s*R\\$\\s*0,00$';
+    var integerPart = Math.floor(cents / 100);
+    var centsPart = cents % 100;
+    var centsStr = centsPart < 10 ? '0' + centsPart : String(centsPart);
+    var intFormatted = integerPart.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '\\.');
+    return '(?i)^Total\\s+dispon[ií]vel:\\s*R\\$\\s*' + intFormatted + ',' + centsStr + '$';
+  },
+  validatePaymentAmountCents: function(cents) {
+    if (typeof cents !== 'number' || isNaN(cents) || !Number.isInteger(cents)) return false;
+    return cents >= 50 && cents <= 300000;
+  },
+  classifyAdaptiveBalanceCondition: function(balanceCents, purchaseCents) {
+    if (typeof balanceCents !== 'number' || isNaN(balanceCents) || balanceCents < 0) return null;
+    if (typeof purchaseCents !== 'number' || isNaN(purchaseCents) || purchaseCents <= 0) return null;
+    if (balanceCents === 0) return 'zero';
+    if (balanceCents < purchaseCents) return 'partial';
+    if (balanceCents === purchaseCents) return 'exact';
+    return 'surplus';
+  },
+  calculateAdaptiveAmounts: function(balanceCents, purchaseCents) {
+    if (typeof balanceCents !== 'number' || isNaN(balanceCents) || balanceCents < 0) return null;
+    if (typeof purchaseCents !== 'number' || isNaN(purchaseCents) || purchaseCents <= 0) return null;
+    var condition = this.classifyAdaptiveBalanceCondition(balanceCents, purchaseCents);
+    var usedBalanceCents = Math.min(balanceCents, purchaseCents);
+    var complementaryCents = purchaseCents - usedBalanceCents;
+    var remainingBalanceCents = balanceCents - usedBalanceCents;
+    return {
+      condition: condition,
+      balanceCents: balanceCents,
+      purchaseCents: purchaseCents,
+      usedBalanceCents: usedBalanceCents,
+      complementaryCents: complementaryCents,
+      remainingBalanceCents: remainingBalanceCents
+    };
+  },
+  validatePartialBalance: function(balanceCents, purchaseCents) {
+    if (typeof balanceCents !== 'number' || typeof purchaseCents !== 'number') return false;
+    return balanceCents > 0 && balanceCents < purchaseCents;
+  },
+  validateSurplusBalance: function(balanceCents, purchaseCents) {
+    if (typeof balanceCents !== 'number' || typeof purchaseCents !== 'number') return false;
+    return balanceCents > purchaseCents && purchaseCents > 0;
+  },
+  validateExactBalance: function(balanceCents, purchaseCents) {
+    if (typeof balanceCents !== 'number' || typeof purchaseCents !== 'number') return false;
+    return balanceCents === purchaseCents && balanceCents > 0;
   }
 };

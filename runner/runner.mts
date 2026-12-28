@@ -13,6 +13,7 @@ import {
   ScenarioSelectionError,
   isScenarioEligibleForSessionReuse,
   isScenarioEligibleForResume,
+  isTransactionalScenario,
   getResumeContract,
   RESUME_CONTRACTS,
 } from './scenario-selector.mts';
@@ -36,6 +37,7 @@ import type {
 export {
   isScenarioEligibleForSessionReuse,
   isScenarioEligibleForResume,
+  isTransactionalScenario,
   getResumeContract,
   RESUME_CONTRACTS,
 } from './scenario-selector.mts';
@@ -140,36 +142,36 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
     }
   }
 
-  // Validação mandatória de segurança transacional para o Cenário 33
-  if (scenario.id === '33') {
+  // Validação mandatória de segurança transacional para Cenários Transacionais (33, 35, 36 e 37)
+  if (isTransactionalScenario(scenario.id)) {
     if (!options.allowTestPayment) {
       throw new ScenarioSelectionError(
-        '[ERRO] O cenario 33 (pagamento transacional) requer explicitamente a autorizacao transacional --allow-test-payment e a opcao --reuse-session para ser executado.',
+        `[ERRO] O cenario ${scenario.id} (pagamento transacional) requer explicitamente a autorizacao transacional --allow-test-payment e a opcao --reuse-session para ser executado.`,
         'ALLOW_TEST_PAYMENT_REQUIRED'
       );
     }
     if (!options.reuseSession) {
       throw new ScenarioSelectionError(
-        '[ERRO] O cenario 33 (pagamento transacional) requer explicitamente a opcao --reuse-session.',
+        `[ERRO] O cenario ${scenario.id} (pagamento transacional) requer explicitamente a opcao --reuse-session.`,
         'INCOMPATIBLE_OPTIONS'
       );
     }
     if (options.clearState) {
       throw new ScenarioSelectionError(
-        '[ERRO] Combinacao incompativel: o cenario 33 nao pode ser executado com --clear-state.',
+        `[ERRO] Combinacao incompativel: o cenario ${scenario.id} nao pode ser executado com --clear-state.`,
         'INCOMPATIBLE_OPTIONS'
       );
     }
     if (options.resume) {
       throw new ScenarioSelectionError(
-        '[ERRO] Combinacao incompativel: o cenario 33 nao e compativel com --resume.',
+        `[ERRO] Combinacao incompativel: o cenario ${scenario.id} nao e compativel com --resume.`,
         'INCOMPATIBLE_OPTIONS'
       );
     }
     const cardRef = env.TEST_PAYMENT_CARD_REF;
     if (!cardRef || typeof cardRef !== 'string' || cardRef.trim() === '') {
       throw new ScenarioSelectionError(
-        '[ERRO] TEST_PAYMENT_CARD_REF obrigatorio mas ausente ou vazio no ambiente para a execucao do cenario 33.',
+        `[ERRO] TEST_PAYMENT_CARD_REF obrigatorio mas ausente ou vazio no ambiente para a execucao do cenario ${scenario.id}.`,
         'MISSING_CONFIG'
       );
     }
@@ -187,9 +189,41 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
         'INVALID_CARD_REF'
       );
     }
+
+    // Validação mandatória de TEST_PAYMENT_AMOUNT_CENTS para o Cenário 36 adaptativo
+    if (scenario.id === '36') {
+      const rawAmount = env.TEST_PAYMENT_AMOUNT_CENTS;
+      if (!rawAmount || typeof rawAmount !== 'string' || rawAmount.trim() === '') {
+        throw new ScenarioSelectionError(
+          '[ERRO] TEST_PAYMENT_AMOUNT_CENTS obrigatorio mas ausente ou vazio no ambiente para a execucao do cenario 36 adaptativo.',
+          'MISSING_CONFIG'
+        );
+      }
+      const trimmedAmount = rawAmount.trim();
+      const amountCents = parseInt(trimmedAmount, 10);
+      if (isNaN(amountCents) || !/^\d+$/.test(trimmedAmount) || amountCents < 50 || amountCents > 300000) {
+        throw new ScenarioSelectionError(
+          `[ERRO] TEST_PAYMENT_AMOUNT_CENTS invalido ('${trimmedAmount}'). Esperado valor inteiro positivo em centavos entre 50 (R$ 0,50) e 300000 (R$ 3.000,00).`,
+          'INVALID_PAYMENT_AMOUNT'
+        );
+      }
+
+      // Validação opcional de TEST_PAYMENT_EXPECTED_BALANCE_MODE se informado
+      const rawExpectedMode = env.TEST_PAYMENT_EXPECTED_BALANCE_MODE;
+      if (rawExpectedMode && typeof rawExpectedMode === 'string' && rawExpectedMode.trim() !== '') {
+        const trimmedMode = rawExpectedMode.trim();
+        const validModes = ['zero', 'partial', 'exact', 'surplus'];
+        if (!validModes.includes(trimmedMode)) {
+          throw new ScenarioSelectionError(
+            `[ERRO] TEST_PAYMENT_EXPECTED_BALANCE_MODE invalido ('${trimmedMode}'). Esperado um dos modos: ${validModes.join(', ')}.`,
+            'INVALID_CONFIG'
+          );
+        }
+      }
+    }
   } else if (options.allowTestPayment) {
     throw new ScenarioSelectionError(
-      '[ERRO] A opcao --allow-test-payment e restrita exclusivamente ao cenario 33.',
+      '[ERRO] A opcao --allow-test-payment e restrita exclusivamente aos cenarios transacionais 33, 35 e 36.',
       'INCOMPATIBLE_OPTIONS'
     );
   }
@@ -1042,9 +1076,15 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
           if (resumePreconditionSatisfied && resumeContract) {
             extraArgs.push('-e', `${resumeContract.envVarName}=true`);
           }
-          if (scenario.id === '33') {
+          if (isTransactionalScenario(scenario.id)) {
             extraArgs.push('-e', 'ALLOW_TEST_PAYMENT=true');
             extraArgs.push('-e', `TEST_PAYMENT_CARD_REF=${env.TEST_PAYMENT_CARD_REF!.trim()}`);
+            if (scenario.id === '36') {
+              extraArgs.push('-e', `TEST_PAYMENT_AMOUNT_CENTS=${env.TEST_PAYMENT_AMOUNT_CENTS!.trim()}`);
+              if (env.TEST_PAYMENT_EXPECTED_BALANCE_MODE && env.TEST_PAYMENT_EXPECTED_BALANCE_MODE.trim() !== '') {
+                extraArgs.push('-e', `TEST_PAYMENT_EXPECTED_BALANCE_MODE=${env.TEST_PAYMENT_EXPECTED_BALANCE_MODE.trim()}`);
+              }
+            }
           }
 
           const scenarioCommand = buildMaestroCommand({
@@ -1067,10 +1107,10 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
             sessionState.origin = undefined;
             sessionState.trustLost = true;
 
-            if (scenario.id === '33') {
+            if (isTransactionalScenario(scenario.id)) {
               console.warn('');
               console.warn(
-                '[AVISO] Resultado transacional inconclusivo para o Cenário 33. A ausência de confirmação na interface não garante que a cobrança não tenha sido processada. Nenhuma repetição automática será realizada.'
+                `[AVISO] Resultado transacional inconclusivo para o Cenário ${scenario.id}. A ausência de confirmação na interface não garante que a cobrança não tenha sido processada. Nenhuma repetição automática será realizada.`
               );
               console.warn('');
             }
@@ -1134,10 +1174,10 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
           const isPassed = safeScenarioCode === 0;
           const resultStatus: ScenarioExecutionStatus = isPassed ? 'PASS' : 'FAIL';
 
-          if (scenario.id === '33' && !isPassed) {
+          if (isTransactionalScenario(scenario.id) && !isPassed) {
             console.warn('');
             console.warn(
-              '[AVISO] Resultado transacional inconclusivo para o Cenário 33. A ausência de confirmação na interface não garante que a cobrança não tenha sido processada. Nenhuma repetição automática será realizada.'
+              `[AVISO] Resultado transacional inconclusivo para o Cenário ${scenario.id}. A ausência de confirmação na interface não garante que a cobrança não tenha sido processada. Nenhuma repetição automática será realizada.`
             );
             console.warn('');
           }
@@ -2059,11 +2099,11 @@ export async function runSuite(options: RunSuiteOptions): Promise<RunSuiteResult
     }
   }
 
-  // Validação transacional estrita para --allow-test-payment e Cenário 33 na suíte
+  // Validação transacional estrita para --allow-test-payment e Cenários Transacionais na suíte
   if (options.allowTestPayment) {
-    if (scope !== 'single' || scenarios[0]?.id !== '33') {
+    if (scope !== 'single' || !isTransactionalScenario(scenarios[0]?.id)) {
       throw new ScenarioSelectionError(
-        '[ERRO] A opcao --allow-test-payment e compativel exclusivamente com a execucao individual do cenario 33.',
+        '[ERRO] A opcao --allow-test-payment e compativel exclusivamente com a execucao individual de cenario transacional (33, 35 ou 36).',
         'INCOMPATIBLE_OPTIONS'
       );
     }
@@ -2087,10 +2127,10 @@ export async function runSuite(options: RunSuiteOptions): Promise<RunSuiteResult
     }
   }
 
-  // Se o Cenário 33 foi selecionado individualmente mas sem a autorização transacional
-  if (scope === 'single' && scenarios[0]?.id === '33' && !options.allowTestPayment) {
+  // Se um Cenário Transacional foi selecionado individualmente mas sem a autorização transacional
+  if (scope === 'single' && isTransactionalScenario(scenarios[0]?.id) && !options.allowTestPayment) {
     throw new ScenarioSelectionError(
-      '[ERRO] O cenario 33 (pagamento transacional) requer explicitamente a autorizacao transacional --allow-test-payment e a opcao --reuse-session para ser executado.',
+      `[ERRO] O cenario ${scenarios[0]?.id} (pagamento transacional) requer explicitamente a autorizacao transacional --allow-test-payment e a opcao --reuse-session para ser executado.`,
       'ALLOW_TEST_PAYMENT_REQUIRED'
     );
   }

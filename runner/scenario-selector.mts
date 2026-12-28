@@ -77,6 +77,17 @@ export function isScenarioEligibleForResume(scenarioId: string): boolean {
 }
 
 /**
+ * Determina se um cenário é transacional e requer autorização explícita (--allow-test-payment).
+ * Cenários transacionais: 33 (cartão de teste), 35 (saldo parcial + cartão)
+ * e 36 (pagamento adaptativo com saldo).
+ */
+export function isTransactionalScenario(scenarioId?: string): boolean {
+  if (!scenarioId) return false;
+  const normalized = String(scenarioId).padStart(2, '0');
+  return normalized === '33' || normalized === '35' || normalized === '36';
+}
+
+/**
  * Valida o identificador de cenário recebido pela CLI, normalizando IDs de 01 a 14 ou 'all'.
  * Suporta determinação dinâmica do limite superior através de cenários descobertos.
  */
@@ -328,20 +339,19 @@ export function selectScenariosByTag(tagInput: string, projectRoot: string): Sce
 
   const allScenarios = getAllScenarios(projectRoot);
   const matching = allScenarios.filter((sc) => {
-    if (sc.id === '33') {
+    if (isTransactionalScenario(sc.id)) {
       return false;
     }
     const tags = tagsByScenario.get(sc.id) ?? [];
     return tags.includes(normalizedTag);
   });
 
-  if (
-    allScenarios.some(
-      (sc) => sc.id === '33' && (tagsByScenario.get(sc.id) ?? []).includes(normalizedTag)
-    )
-  ) {
+  const excludedTransactional = allScenarios.filter(
+    (sc) => isTransactionalScenario(sc.id) && (tagsByScenario.get(sc.id) ?? []).includes(normalizedTag)
+  );
+  for (const sc of excludedTransactional) {
     console.log(
-      `[INFO] Cenario 33 excluido da selecao por tag ('${raw}'): cenario transacional requer autorizacao explicita (--allow-test-payment).`
+      `[INFO] Cenario ${sc.id} excluido da selecao por tag ('${raw}'): cenario transacional requer autorizacao explicita (--allow-test-payment).`
     );
   }
 
@@ -394,9 +404,9 @@ export function selectScenariosByIds(idsInput: string, projectRoot: string): Sce
     }
 
     const normalizedId = validateScenarioTarget(trimmed, maxId);
-    if (normalizedId === '33') {
+    if (isTransactionalScenario(normalizedId)) {
       throw new ScenarioSelectionError(
-        '[ERRO] O cenario 33 (pagamento transacional) nao pode ser executado via --ids. Apenas execucao individual isolada com --allow-test-payment e --reuse-session e permitida.',
+        `[ERRO] O cenario ${normalizedId} (pagamento transacional) nao pode ser executado via --ids. Apenas execucao individual isolada com --allow-test-payment e --reuse-session e permitida.`,
         'TRANSACTIONAL_SCENARIO_NOT_ALLOWED'
       );
     }
@@ -470,10 +480,11 @@ export function resolveScenarioSelection(options: {
     const raw = options.target.trim();
     if (raw.toLowerCase() === 'all') {
       const allScenarios = getAllScenarios(projectRoot);
-      const scenarios = allScenarios.filter((s) => s.id !== '33');
-      if (allScenarios.some((s) => s.id === '33')) {
+      const scenarios = allScenarios.filter((s) => !isTransactionalScenario(s.id));
+      const excludedTransactional = allScenarios.filter((s) => isTransactionalScenario(s.id));
+      for (const sc of excludedTransactional) {
         console.log(
-          '[INFO] Cenario 33 excluido da selecao convencional (all): cenario transacional requer autorizacao explicita (--allow-test-payment).'
+          `[INFO] Cenario ${sc.id} excluido da selecao convencional (all): cenario transacional requer autorizacao explicita (--allow-test-payment).`
         );
       }
       if (scenarios.length === 0) {
@@ -736,7 +747,7 @@ export function parseCliArgs(args: string[]): {
     (ids !== undefined || tag !== undefined || positionalArgs[0]?.toLowerCase() === 'all')
   ) {
     throw new ScenarioSelectionError(
-      "[ERRO] A opcao --allow-test-payment e compativel exclusivamente com a execucao individual do cenario 33 (incompativel com --ids, --tag e 'all').",
+      "[ERRO] A opcao --allow-test-payment e compativel exclusivamente com a execucao individual de cenario transacional (33, 35 ou 36) (incompativel com --ids, --tag e 'all').",
       'INCOMPATIBLE_OPTIONS'
     );
   }
@@ -752,9 +763,9 @@ export function parseCliArgs(args: string[]): {
 
   if (allowTestPayment) {
     const normalizedTarget = target ? target.replace(/^0*(\d+).*$/, '$1').padStart(2, '0') : undefined;
-    if (normalizedTarget !== '33') {
+    if (!normalizedTarget || !isTransactionalScenario(normalizedTarget)) {
       throw new ScenarioSelectionError(
-        '[ERRO] A opcao --allow-test-payment e restrita exclusivamente ao cenario 33.',
+        '[ERRO] A opcao --allow-test-payment e restrita exclusivamente aos cenarios transacionais 33, 35 e 36.',
         'INCOMPATIBLE_OPTIONS'
       );
     }
@@ -762,9 +773,9 @@ export function parseCliArgs(args: string[]): {
 
   if (target) {
     const normalizedTarget = target.replace(/^0*(\d+).*$/, '$1').padStart(2, '0');
-    if (normalizedTarget === '33' && !allowTestPayment) {
+    if (isTransactionalScenario(normalizedTarget) && !allowTestPayment) {
       throw new ScenarioSelectionError(
-        '[ERRO] O cenario 33 (pagamento transacional) requer explicitamente a autorizacao transacional --allow-test-payment e a opcao --reuse-session para ser executado.',
+        `[ERRO] O cenario ${normalizedTarget} (pagamento transacional) requer explicitamente a autorizacao transacional --allow-test-payment e a opcao --reuse-session para ser executado.`,
         'ALLOW_TEST_PAYMENT_REQUIRED'
       );
     }

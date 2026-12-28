@@ -58,6 +58,9 @@ export const CONTROLLED_SCENARIOS: Record<string, string> = {
   '31': '31-validate-multiple-nearby-gas-stations',
   '32': '32-validate-single-nearby-gas-station',
   '33': '33-validate-successful-manual-card-payment',
+  '34': '34-validate-checkout-cancellation-dismissal',
+  '35': '35-validate-partial-balance-payment',
+  '36': '36-validate-adaptive-balance-payment',
 };
 
 /**
