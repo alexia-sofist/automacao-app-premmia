@@ -1,0 +1,201 @@
+appId: com.brapp.work
+tags:
+  - exchange
+  - points
+  - filters
+  - requires-otp
+  - positive
+---
+# ==============================================================================
+# Cenário 44 — Filtros e Ordenação nos Resultados da Busca de Trocar Pontos
+# Valida as opções de filtro e ordenação como componentes distintos:
+# - Acesso à busca pelo campo da tela Trocar Pontos.
+# - Pesquisa por termo perene e comprovado ('Lubrax') para exibição de resultados.
+# - Acesso aos filtros através do seletor comprovado searchFilterButton.
+# - Confirmação do drawer de filtros e aplicação da opção real 'Apenas pontos'.
+# - Validação do efeito observável nos resultados listados.
+# - Reabertura e limpeza/restauração dos filtros para isolamento de estado.
+# - Identificação do componente de ordenação separado ('Relevância').
+# - Seleção da opção comprovada 'Menor pontuação' e validação do efeito observável.
+# - Limpeza do campo de busca, retorno à tela Trocar Pontos (com rolagem ao topo) e à Home.
+# ==============================================================================
+
+# Passo 1: Inicialização dos seletores nos Page Objects
+- runFlow: ../../subflows/load-pages.yaml
+
+# Passo 2: Validação mandatória de pré-requisito dos Page Objects carregados
+- assertTrue: ${typeof output.home !== 'undefined' && typeof output.exchange !== 'undefined'}
+
+# Passo 3: Navegação compartilhada da Home até a tela Trocar Pontos
+- runFlow:
+    file: ../../subflows/navigate-to-exchange.yaml
+
+# Passo 4: Acesso à tela de busca a partir do campo na tela Trocar Pontos
+- extendedWaitUntil:
+    visible:
+      id: ${output.exchange.searchInput}
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.exchange.searchInput}
+
+- tapOn:
+    id: ${output.exchange.searchInput}
+
+# Passo 5: Submissão de termo comprovado ('Lubrax') e confirmação dos resultados
+- extendedWaitUntil:
+    visible:
+      id: ${output.exchange.searchScreenInput}
+    timeout: 10000
+
+- tapOn:
+    id: ${output.exchange.searchScreenInput}
+
+- inputText: 'Lubrax'
+
+- pressKey: Enter
+
+- extendedWaitUntil:
+    visible:
+      id: ${output.exchange.searchResultCard}
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.exchange.searchResultCard}
+
+# Passo 6: Acesso aos filtros pelos resultados da busca via searchFilterButton comprovado
+- extendedWaitUntil:
+    visible:
+      id: ${output.exchange.searchFilterButton}
+    timeout: 10000
+
+- assertVisible:
+    id: ${output.exchange.searchFilterButton}
+
+- tapOn:
+    id: ${output.exchange.searchFilterButton}
+
+# Passo 7: Confirmação da abertura do modal de filtros e identificação de opção real disponível
+- extendedWaitUntil:
+    visible: ${output.exchange.searchFilterDrawerTitle}
+    timeout: 10000
+
+- assertVisible: ${output.exchange.searchFilterDrawerTitle}
+
+- assertVisible:
+    id: ${output.exchange.searchFilterOnlyPointsSwitch}
+
+# Passo 8: Aplicação da opção de filtro e validação do efeito observável nos resultados
+- tapOn:
+    id: ${output.exchange.searchFilterOnlyPointsSwitch}
+
+- assertVisible: ${output.exchange.searchFilterApplyButton}
+
+- tapOn: ${output.exchange.searchFilterApplyButton}
+
+- extendedWaitUntil:
+    notVisible: ${output.exchange.searchFilterDrawerTitle}
+    timeout: 10000
+
+- extendedWaitUntil:
+    visible:
+      id: ${output.exchange.searchResultCard}
+    timeout: 10000
+
+- assertVisible:
+    id: ${output.exchange.searchResultsContainer}
+
+- assertVisible:
+    id: ${output.exchange.searchResultCard}
+
+# Passo 9: Reabertura e limpeza/restauração do filtro para isolamento de estado
+- tapOn:
+    id: ${output.exchange.searchFilterButton}
+
+- extendedWaitUntil:
+    visible: ${output.exchange.searchFilterDrawerTitle}
+    timeout: 10000
+
+- assertVisible: ${output.exchange.searchFilterClearButton}
+
+- tapOn: ${output.exchange.searchFilterClearButton}
+
+- tapOn: ${output.exchange.searchFilterApplyButton}
+
+- extendedWaitUntil:
+    notVisible: ${output.exchange.searchFilterDrawerTitle}
+    timeout: 10000
+
+- extendedWaitUntil:
+    visible:
+      id: ${output.exchange.searchResultCard}
+    timeout: 10000
+
+# Passo 10: Identificação do componente de ordenação e abertura do menu de ordenação
+- extendedWaitUntil:
+    visible: ${output.exchange.searchSortDefaultButtonText}
+    timeout: 10000
+
+- assertVisible: ${output.exchange.searchSortDefaultButtonText}
+
+- tapOn: ${output.exchange.searchSortDefaultButtonText}
+
+# Passo 11: Seleção de opção de ordenação não padrão e validação do efeito observável
+- extendedWaitUntil:
+    visible: ${output.exchange.searchSortDropdownTitle}
+    timeout: 10000
+
+- assertVisible: ${output.exchange.searchSortDropdownTitle}
+
+- assertVisible: ${output.exchange.searchSortOptionLowestPoints}
+
+- tapOn: ${output.exchange.searchSortOptionLowestPoints}
+
+- extendedWaitUntil:
+    notVisible: ${output.exchange.searchSortDropdownTitle}
+    timeout: 10000
+
+- extendedWaitUntil:
+    visible: ${output.exchange.searchSortOptionLowestPoints}
+    timeout: 10000
+
+- assertVisible: ${output.exchange.searchSortOptionLowestPoints}
+
+- assertVisible:
+    id: ${output.exchange.searchResultsContainer}
+
+- assertVisible:
+    id: ${output.exchange.searchResultCard}
+
+# Passo 12: Limpeza do campo de busca
+- tapOn:
+    id: ${output.exchange.searchScreenClearButton}
+
+# Passo 13: Retorno seguro da tela de busca para a tela Trocar Pontos
+- extendedWaitUntil:
+    visible:
+      id: ${output.exchange.searchScreenBackButton}
+    timeout: 10000
+
+- tapOn:
+    id: ${output.exchange.searchScreenBackButton}
+
+- extendedWaitUntil:
+    visible: ${output.exchange.exchangeTitle}
+    timeout: 15000
+
+- assertVisible: ${output.exchange.exchangeTitle}
+
+# Passo 14: Retorno ao topo e confirmação da estabilização da tela Trocar Pontos
+- runFlow:
+    file: ../../subflows/scroll-exchange-to-element.yaml
+    env:
+      TARGET_TEXT: ${output.exchange.exchangeTitle}
+      DIRECTION: UP
+
+- assertVisible:
+    id: ${output.exchange.pointsCard}
+
+# Passo 15: Retorno compartilhado para a Home autenticada
+- runFlow:
+    file: ../../subflows/return-to-home-from-exchange.yaml

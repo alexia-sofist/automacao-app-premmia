@@ -1,0 +1,69 @@
+appId: com.brapp.work
+tags:
+  - exchange
+  - points
+  - navigation
+  - requires-otp
+  - positive
+---
+# ==============================================================================
+# Cenário 51 — Navegação da Seção 'Lubrax+' em Trocar Pontos
+# Valida o acionamento do botão 'Ver tudo' pertencente à seção 'Lubrax+':
+# - Inicia na Home autenticada e navega para Trocar Pontos.
+# - Rola direcionadamente até a seção comprovada 'Lubrax+'.
+# - Aciona o botão 'Ver tudo' exclusivo da seção (lubrax-ver-tudo-button).
+# - Valida o destino específico da listagem de ofertas Lubrax+ e opções de filtro.
+# - Retorna pelo botão voltar e confirma a restauração da tela Trocar Pontos.
+# - Retorna à Home autenticada restabelecendo o estado inicial.
+# ==============================================================================
+
+# Passo 1: Inicialização dos seletores nos Page Objects
+- runFlow: ../../subflows/load-pages.yaml
+
+# Passo 2: Validação mandatória de pré-requisito dos Page Objects carregados
+- assertTrue: ${typeof output.home !== 'undefined' && typeof output.exchange !== 'undefined'}
+
+# Passo 3: Navegação compartilhada da Home até a tela Trocar Pontos
+- runFlow:
+    file: ../../subflows/navigate-to-exchange.yaml
+
+# Passo 4: Rolagem direcionada até a seção 'Lubrax+'
+- runFlow:
+    file: ../../subflows/scroll-exchange-to-element.yaml
+    env:
+      TARGET_ID: ${output.exchange.lubraxSeeAllButton}
+      DIRECTION: DOWN
+
+# Passo 5: Acionamento do botão 'Ver tudo' exclusivo da seção Lubrax+
+- tapOn:
+    id: ${output.exchange.lubraxSeeAllButton}
+
+# Passo 6: Validação do destino específico da listagem de ofertas Lubrax+
+- extendedWaitUntil:
+    visible: ${output.exchange.categoryLubraxText}
+    timeout: 15000
+
+- assertVisible: ${output.exchange.categoryLubraxText}
+
+# Passo 7: Retorno à tela Trocar Pontos através do botão Voltar
+- runFlow:
+    when:
+      visible:
+        id: ${output.exchange.headerBackButton}
+    commands:
+      - tapOn:
+          id: ${output.exchange.headerBackButton}
+
+# Passo 8: Retorno ao topo e confirmação da estabilização da tela Trocar Pontos
+- runFlow:
+    file: ../../subflows/scroll-exchange-to-element.yaml
+    env:
+      TARGET_TEXT: ${output.exchange.exchangeTitle}
+      DIRECTION: UP
+
+- assertVisible:
+    id: ${output.exchange.pointsCard}
+
+# Passo 9: Retorno compartilhado para a Home autenticada
+- runFlow:
+    file: ../../subflows/return-to-home-from-exchange.yaml

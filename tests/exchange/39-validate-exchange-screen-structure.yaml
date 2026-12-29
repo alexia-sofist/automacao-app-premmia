@@ -1,0 +1,116 @@
+appId: com.brapp.work
+tags:
+  - exchange
+  - points
+  - requires-otp
+  - positive
+---
+# ==============================================================================
+# Cenário 39 — Estrutura da Tela Trocar Pontos
+# Valida a presença e consistência estrutural dos componentes da tela Trocar Pontos
+# com seletores técnicos comprovados via hierarquia real do Maestro MCP:
+# - Título 'Trocar pontos' no cabeçalho.
+# - Card 'Meus pontos' (loyalty-main-screen-my-points-card).
+# - Carrossel de ofertas (products-showcase-section-container).
+# - Barra de busca (loyalty-home-search-bar-with-button).
+# - Seção horizontal de categorias com itens comprovados (ex: Lubrax+).
+# - Barra inferior com aba Trocar selecionada (tab-bar-loyalty).
+# - Rolagem direcionada e retorno consistente à Home autenticada.
+# ==============================================================================
+
+# Passo 1: Inicialização dos seletores nos Page Objects
+- runFlow: ../../subflows/load-pages.yaml
+
+# Passo 2: Validação mandatória de pré-requisito dos Page Objects carregados
+- assertTrue: ${typeof output.home !== 'undefined' && typeof output.exchange !== 'undefined'}
+
+# Passo 3: Navegação compartilhada da Home até a tela Trocar Pontos
+- runFlow:
+    file: ../../subflows/navigate-to-exchange.yaml
+
+# Passo 4: Validação do título oficial da tela
+- assertVisible: ${output.exchange.exchangeTitle}
+
+# Passo 5: Validação do card de pontos do usuário por ID comprovado
+- assertVisible:
+    id: ${output.exchange.pointsCard}
+
+# Passo 6: Validação do container do carrossel de ofertas em destaque
+- assertVisible:
+    id: ${output.exchange.carouselContainer}
+
+# Passo 7: Validação da barra e campo de busca por ID comprovado
+- assertVisible:
+    id: ${output.exchange.searchBarContainer}
+- assertVisible:
+    id: ${output.exchange.searchInput}
+
+# Passo 8: Validação dos itens fixos comprovados no carrossel de categorias
+- assertVisible:
+    id: ${output.exchange.categoryCoupon}
+- assertVisible:
+    id: ${output.exchange.categoryBrMania}
+- assertVisible:
+    id: ${output.exchange.categoryLubrax}
+- assertVisible:
+    id: ${output.exchange.categoryTravel}
+
+# Passo 9: Validação da aba Trocar selecionada na barra inferior
+- assertVisible:
+    id: ${output.exchange.bottomBarTrocarButton}
+
+# Passo 10: Rolagem direcionada e validação da seção 'Cupons para você'
+- runFlow:
+    file: ../../subflows/scroll-exchange-to-element.yaml
+    env:
+      TARGET_ID: ${output.exchange.couponsSectionContainer}
+      DIRECTION: DOWN
+
+# Passo 11: Rolagem direcionada e validação da seção 'Clube Premmia'
+- runFlow:
+    file: ../../subflows/scroll-exchange-to-element.yaml
+    env:
+      TARGET_ID: ${output.exchange.clubPremmiaSubscribeButton}
+      DIRECTION: DOWN
+
+# Passo 12: Rolagem direcionada e validação da seção 'BR Mania'
+- runFlow:
+    file: ../../subflows/scroll-exchange-to-element.yaml
+    env:
+      TARGET_ID: ${output.exchange.brmaniaSectionContainer}
+      DIRECTION: DOWN
+
+# Passo 13: Rolagem direcionada e validação da seção 'Viagens'
+- runFlow:
+    file: ../../subflows/scroll-exchange-to-element.yaml
+    env:
+      TARGET_ID: ${output.exchange.travelSectionContainer}
+      DIRECTION: DOWN
+
+# Passo 14: Rolagem direcionada e validação da seção 'Lubrax+'
+- runFlow:
+    file: ../../subflows/scroll-exchange-to-element.yaml
+    env:
+      TARGET_ID: ${output.exchange.lubraxSectionContainer}
+      DIRECTION: DOWN
+
+# Passo 15: Rolagem direcionada e validação da seção 'Precisando de ajuda?' (FAQ)
+- runFlow:
+    file: ../../subflows/scroll-exchange-to-element.yaml
+    env:
+      TARGET_TEXT: ${output.exchange.faqSectionTitle}
+      DIRECTION: DOWN
+
+# Passo 16: Retorno ao topo da tela Trocar Pontos antes do retorno à Home
+- runFlow:
+    file: ../../subflows/scroll-exchange-to-element.yaml
+    env:
+      TARGET_TEXT: ${output.exchange.exchangeTitle}
+      DIRECTION: UP
+
+- assertVisible:
+    id: ${output.exchange.pointsCard}
+
+# Passo 17: Retorno compartilhado para a Home autenticada
+- runFlow:
+    file: ../../subflows/return-to-home-from-exchange.yaml

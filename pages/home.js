@@ -35,6 +35,18 @@ output.home = {
   singleStationPayButton: 'home-gas-station-pay-button',
   singleStationPayButtonText: '.*Pagar.*',
   bottomBarPayButton: 'tab-bar-stations',
-  bottomBarPayButtonText: '^Pagar$'
+  bottomBarPayButtonText: '^Pagar$',
+
+  // Saldo de pontos e navegação inferior na Home (comprovados via hierarquia real MCP)
+  homePointsButton: 'home-header-points-button',
+  homePointsButtonText: 'Saldo de pontos',
+  homePointsValueText: 'home-header-points-button-value-text',
+  homePointsCard: 'home-header-points-button',
+  homePointsCardText: 'Saldo de pontos',
+  homePointsBalanceText: 'Saldo de pontos',
+  bottomBarHomeButton: 'tab-bar-home',
+  bottomBarHomeButtonText: '^In[ií]cio$',
+  bottomBarTrocarButton: 'tab-bar-loyalty',
+  bottomBarTrocarButtonText: '^Trocar$'
 };
 

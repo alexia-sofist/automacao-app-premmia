@@ -1,0 +1,70 @@
+appId: com.brapp.work
+tags:
+  - exchange
+  - points
+  - navigation
+  - requires-otp
+  - positive
+---
+# ==============================================================================
+# Cenário 48 — Navegação da Seção 'Clube Premmia' em Trocar Pontos
+# Valida o acionamento do botão 'Quero aproveitar' da seção Clube Premmia:
+# - Inicia na Home autenticada e navega para Trocar Pontos.
+# - Rola direcionadamente até o botão 'Quero aproveitar' pelo subflow aprovado.
+# - Aciona o botão inicial uma única vez (become-subscriber-button).
+# - Valida a chegada à jornada específica do Clube Premmia e elemento de destino.
+# - Realiza a ação de fechamento comprovada disponível nessa jornada (ícone X).
+# - EXCEÇÃO OBRIGATÓRIA: A jornada Clube Premmia retorna diretamente à Home autenticada.
+# - Aguarda e valida a Home autenticada pelos seletores consolidados.
+# ==============================================================================
+
+# Passo 1: Inicialização dos seletores nos Page Objects
+- runFlow: ../../subflows/load-pages.yaml
+
+# Passo 2: Validação mandatória de pré-requisito dos Page Objects carregados
+- assertTrue: ${typeof output.home !== 'undefined' && typeof output.exchange !== 'undefined'}
+
+# Passo 3: Navegação compartilhada da Home até a tela Trocar Pontos
+- runFlow:
+    file: ../../subflows/navigate-to-exchange.yaml
+
+# Passo 4: Rolagem direcionada até a seção 'Clube Premmia' via subflow aprovado
+- runFlow:
+    file: ../../subflows/scroll-exchange-to-element.yaml
+    env:
+      TARGET_ID: ${output.exchange.clubPremmiaSubscribeButton}
+      DIRECTION: DOWN
+
+- assertVisible:
+    id: ${output.exchange.clubPremmiaSubscribeButton}
+
+# Passo 5: Acionamento único do botão 'Quero aproveitar' da seção Clube Premmia
+- tapOn:
+    id: ${output.exchange.clubPremmiaSubscribeButton}
+
+# Passo 6: Validação da chegada à jornada específica do Clube Premmia
+- extendedWaitUntil:
+    visible: ${output.exchange.clubPremmiaScreenTitle}
+    timeout: 15000
+
+- assertVisible: ${output.exchange.clubPremmiaScreenTitle}
+
+- assertVisible:
+    id: ${output.exchange.clubPremmiaSubscribeAction}
+
+# Passo 7: Acionamento único da ação de fechamento comprovada da jornada Clube Premmia
+# EXCEÇÃO OBRIGATÓRIA: O fechamento do Clube Premmia retorna diretamente à Home autenticada.
+- tapOn:
+    point: ${output.exchange.clubPremmiaClosePoint}
+
+# Passo 8: Aguardo e validação mandatória da Home autenticada (restauração do estado)
+- extendedWaitUntil:
+    visible:
+      id: ${output.home.authenticatedIndicator}
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.home.authenticatedIndicator}
+
+- assertVisible:
+    id: ${output.home.homeHeaderContainer}

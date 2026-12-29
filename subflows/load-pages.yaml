@@ -7,3 +7,4 @@ appId: com.brapp.work
 - runScript: ../pages/home.js
 - runScript: ../pages/profile.js
 - runScript: ../pages/payment.js
+- runScript: ../pages/exchange.js

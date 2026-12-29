@@ -1,0 +1,87 @@
+appId: com.brapp.work
+tags:
+  - exchange
+  - points
+  - requires-otp
+  - positive
+---
+# ==============================================================================
+# Cenário 40 — Carrossel de Campanhas Promocionais
+# Valida a apresentação e as duas modalidades de movimentação do carrossel superior:
+# 1. Transição automática: aguarda a alteração de campanha sem executar gestos.
+# 2. Movimentação horizontal manual: executa swipe horizontal e valida alteração.
+# - Assegura distinção entre transição automática e movimentação manual.
+# - Respeita a natureza dinâmica dos dados sem fixar campanhas específicas.
+# - Restaura a estabilidade e retorna à Home autenticada.
+# ==============================================================================
+
+# Passo 1: Inicialização dos seletores nos Page Objects
+- runFlow: ../../subflows/load-pages.yaml
+
+# Passo 2: Validação mandatória de pré-requisito dos Page Objects carregados
+- assertTrue: ${typeof output.home !== 'undefined' && typeof output.exchange !== 'undefined'}
+
+# Passo 3: Navegação compartilhada da Home até a tela Trocar Pontos
+- runFlow:
+    file: ../../subflows/navigate-to-exchange.yaml
+
+# Passo 4: Validação de presença do container do carrossel e título da oferta
+- extendedWaitUntil:
+    visible:
+      id: ${output.exchange.carouselContainer}
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.exchange.carouselContainer}
+
+- assertVisible:
+    id: ${output.exchange.carouselItemTitle}
+
+# Passo 5: Captura do título da oferta inicial para validação de transição automática
+- copyTextFrom:
+    id: ${output.exchange.carouselItemTitle}
+
+- evalScript: ${output.initialTitle = String(maestro.copiedText).trim()}
+- assertTrue: ${output.initialTitle.length > 0}
+
+# Passo 6: Validação mandatória de transição automática sem gestos do usuário
+# Aguarda condicionalmente que o item inicial dê lugar ao próximo item do carrossel
+- extendedWaitUntil:
+    notVisible: ${output.initialTitle}
+    timeout: 25000
+
+- copyTextFrom:
+    id: ${output.exchange.carouselItemTitle}
+
+- evalScript: ${output.autoTransitionTitle = String(maestro.copiedText).trim()}
+- assertTrue: ${output.autoTransitionTitle.length > 0}
+- assertTrue: ${output.autoTransitionTitle !== output.initialTitle}
+
+# Passo 7: Execução do gesto manual de navegação horizontal (swipe para a esquerda)
+- swipe:
+    from:
+      id: ${output.exchange.carouselContainer}
+    direction: LEFT
+    duration: 500
+
+# Passo 8: Captura do título pós-navegação manual e validação mandatória de alteração efetiva
+- copyTextFrom:
+    id: ${output.exchange.carouselItemTitle}
+
+- evalScript: ${output.afterManualSwipeTitle = String(maestro.copiedText).trim()}
+- assertTrue: ${output.afterManualSwipeTitle.length > 0}
+- assertTrue: ${output.afterManualSwipeTitle !== output.autoTransitionTitle}
+
+# Passo 9: Gesto reverso para restauração da posição do carrossel
+- swipe:
+    from:
+      id: ${output.exchange.carouselContainer}
+    direction: RIGHT
+    duration: 500
+
+# Passo 10: Confirmação de permanência estável na tela Trocar Pontos
+- assertVisible: ${output.exchange.exchangeTitle}
+
+# Passo 11: Retorno compartilhado para a Home autenticada
+- runFlow:
+    file: ../../subflows/return-to-home-from-exchange.yaml

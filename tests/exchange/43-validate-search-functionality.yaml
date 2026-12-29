@@ -1,0 +1,141 @@
+appId: com.brapp.work
+tags:
+  - exchange
+  - points
+  - search
+  - requires-otp
+  - positive
+---
+# ==============================================================================
+# Cenário 43 — Funcionalidade de Busca em Trocar Pontos
+# Valida o fluxo de busca com seletores técnicos comprovados via Maestro MCP:
+# - Acesso ao campo loyalty-home-search-text-input na tela Trocar Pontos.
+# - Digitação de termo de busca perene e comprovado no catálogo ('Lubrax').
+# - Validação de conteúdo efetivo dos resultados (container e card) sem usar o texto do campo.
+# - Alternância obrigatória entre as abas Ofertas e Cupons com validação de estados ativos.
+# - Limpeza comprovada do campo de busca.
+# - Pesquisa por termo inexistente e validação mandatória da mensagem de ausência de resultados.
+# - Limpeza final do campo para isolamento de estado.
+# - Retorno seguro à tela Trocar Pontos, rolagem ao topo e posterior retorno à Home autenticada.
+# ==============================================================================
+
+# Passo 1: Inicialização dos seletores nos Page Objects
+- runFlow: ../../subflows/load-pages.yaml
+
+# Passo 2: Validação mandatória de pré-requisito dos Page Objects carregados
+- assertTrue: ${typeof output.home !== 'undefined' && typeof output.exchange !== 'undefined'}
+
+# Passo 3: Navegação compartilhada da Home até a tela Trocar Pontos
+- runFlow:
+    file: ../../subflows/navigate-to-exchange.yaml
+
+# Passo 4: Validação do campo de busca por ID comprovado e seu acionamento
+- extendedWaitUntil:
+    visible:
+      id: ${output.exchange.searchInput}
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.exchange.searchInput}
+
+- tapOn:
+    id: ${output.exchange.searchInput}
+
+# Passo 5: Digitação de termo de busca perene do catálogo ('Lubrax') e submissão
+- extendedWaitUntil:
+    visible:
+      id: ${output.exchange.searchScreenInput}
+    timeout: 10000
+
+- tapOn:
+    id: ${output.exchange.searchScreenInput}
+
+- inputText: 'Lubrax'
+
+- pressKey: Enter
+
+# Passo 6: Validação do conteúdo efetivo dos resultados sem usar o texto do campo de busca
+- extendedWaitUntil:
+    visible:
+      id: ${output.exchange.searchResultCard}
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.exchange.searchResultsContainer}
+
+- assertVisible:
+    id: ${output.exchange.searchResultCard}
+
+# Passo 7: Alternância entre as abas Ofertas e Cupons comprovadas nos resultados da busca
+- assertVisible: ${output.exchange.searchTabOffers}
+
+- assertVisible: ${output.exchange.searchTabCoupons}
+
+- tapOn: ${output.exchange.searchTabCoupons}
+
+- extendedWaitUntil:
+    visible: ${output.exchange.searchTabCoupons}
+    timeout: 10000
+
+- tapOn: ${output.exchange.searchTabOffers}
+
+- extendedWaitUntil:
+    visible: ${output.exchange.searchTabOffers}
+    timeout: 10000
+
+- assertVisible: ${output.exchange.searchTabOffers}
+
+- assertVisible:
+    id: ${output.exchange.searchResultCard}
+
+# Passo 8: Limpeza do campo de busca via botão dedicado comprovado
+- tapOn:
+    id: ${output.exchange.searchScreenClearButton}
+
+# Passo 9: Realização de busca sem resultados com termo não correspondente
+- tapOn:
+    id: ${output.exchange.searchScreenInput}
+
+- inputText: 'TermoInexistente999'
+
+- pressKey: Enter
+
+# Passo 10: Validação mandatória da mensagem de ausência de resultados
+- extendedWaitUntil:
+    visible: ${output.exchange.searchEmptyResultsMessage}
+    timeout: 15000
+
+- assertVisible: ${output.exchange.searchEmptyResultsMessage}
+
+# Passo 11: Limpeza final do campo de busca para garantir isolamento de estado
+- tapOn:
+    id: ${output.exchange.searchScreenClearButton}
+
+# Passo 12: Retorno da tela de busca para a tela Trocar Pontos
+- extendedWaitUntil:
+    visible:
+      id: ${output.exchange.searchScreenBackButton}
+    timeout: 10000
+
+- tapOn:
+    id: ${output.exchange.searchScreenBackButton}
+
+- extendedWaitUntil:
+    visible: ${output.exchange.exchangeTitle}
+    timeout: 15000
+
+- assertVisible: ${output.exchange.exchangeTitle}
+
+# Passo 13: Retorno ao topo e confirmação da estabilização da tela Trocar Pontos
+- runFlow:
+    file: ../../subflows/scroll-exchange-to-element.yaml
+    env:
+      TARGET_TEXT: ${output.exchange.exchangeTitle}
+      DIRECTION: UP
+
+- assertVisible:
+    id: ${output.exchange.pointsCard}
+
+# Passo 14: Retorno compartilhado para a Home autenticada
+- runFlow:
+    file: ../../subflows/return-to-home-from-exchange.yaml

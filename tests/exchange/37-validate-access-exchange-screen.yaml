@@ -1,0 +1,59 @@
+appId: com.brapp.work
+tags:
+  - exchange
+  - points
+  - requires-otp
+  - positive
+---
+# ==============================================================================
+# Cenário 37 — Acesso à Tela Trocar Pontos pelo Menu Inferior
+# Valida o ponto de entrada oficial para a jornada Trocar Pontos através do
+# acionamento da aba 'Trocar' (tab-bar-loyalty) no menu inferior da Home autenticada.
+# - Confirma a pré-condição de permanência na Home autenticada.
+# - Reutiliza exatamente o subflow de navegação para Trocar utilizado no cenário 38.
+# - Valida o título 'Trocar pontos'.
+# - Aguarda o carregamento efetivo do card de pontos ('Meus pontos').
+# - Confirma a chegada à tela correta.
+# - Retorna à Home autenticada via subflow compartilhado restabelecendo o estado inicial.
+# ==============================================================================
+
+# Passo 1: Inicialização dos seletores nos Page Objects
+- runFlow: ../../subflows/load-pages.yaml
+
+# Passo 2: Validação mandatória de pré-requisito dos Page Objects carregados
+- assertTrue: ${typeof output.home !== 'undefined' && typeof output.exchange !== 'undefined'}
+
+# Passo 3: Confirmação mandatória de permanência na Home autenticada
+- extendedWaitUntil:
+    visible:
+      id: ${output.home.authenticatedIndicator}
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.home.authenticatedIndicator}
+
+- assertVisible:
+    id: ${output.home.homeHeaderContainer}
+
+# Passo 4: Navegação compartilhada da Home até Trocar Pontos via menu inferior
+- runFlow:
+    file: ../../subflows/navigate-to-exchange.yaml
+
+# Passo 5: Confirmação da chegada à tela Trocar Pontos e carregamento do card de pontos
+- extendedWaitUntil:
+    visible: ${output.exchange.exchangeTitle}
+    timeout: 15000
+
+- assertVisible: ${output.exchange.exchangeTitle}
+
+- extendedWaitUntil:
+    visible:
+      id: ${output.exchange.pointsCard}
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.exchange.pointsCard}
+
+# Passo 6: Retorno compartilhado para a Home autenticada restabelecendo o estado inicial
+- runFlow:
+    file: ../../subflows/return-to-home-from-exchange.yaml
