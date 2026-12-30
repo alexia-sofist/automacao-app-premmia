@@ -4,7 +4,7 @@
  * Execução: node --test runner/runner.test.mts
  */
 
-import { describe, it } from 'node:test';
+import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -47,17 +47,55 @@ import {
 import {
   generateSessionId,
   formatDuration,
-  runScenario,
-  runSuite,
+  runScenario as runScenarioImpl,
+  runSuite as runSuiteImpl,
   isFatalError,
   getSafeDiagnosticCode,
 } from './runner.mts';
 import { validateExecutionSummary } from '../qa-intelligence/analyze.mts';
-import type { ScenarioInfo } from './types.mts';
+import type { RunScenarioOptions, RunSuiteOptions, ScenarioInfo } from './types.mts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const projectRoot = path.resolve(__dirname, '..');
+
+// Unit tests must never fall back to real child processes or network requests.
+let blockedExternalCalls = 0;
+
+const blockRealSpawn: NonNullable<RunScenarioOptions['spawnFn']> = () => {
+  blockedExternalCalls++;
+  throw new Error('Unexpected real child process in runner unit test');
+};
+
+const blockRealFetch: typeof fetch = async () => {
+  blockedExternalCalls++;
+  throw new Error('Unexpected real network request in runner unit test');
+};
+
+// Even if the runner catches an error, fail the test when a default guard fires.
+afterEach(() => {
+  const count = blockedExternalCalls;
+  blockedExternalCalls = 0;
+  assert.strictEqual(count, 0, 'Unexpected external operation: provide an explicit mock');
+});
+
+function runScenario(options: RunScenarioOptions) {
+  return runScenarioImpl({
+    ...options,
+    env: options.env ?? {},
+    spawnFn: options.spawnFn ?? blockRealSpawn,
+    fetchFn: options.fetchFn ?? blockRealFetch,
+  });
+}
+
+function runSuite(options: RunSuiteOptions) {
+  return runSuiteImpl({
+    ...options,
+    env: options.env ?? {},
+    spawnFn: options.spawnFn ?? blockRealSpawn,
+    fetchFn: options.fetchFn ?? blockRealFetch,
+  });
+}
 
 // Helper para criar child process simulado
 function createMockChildProcess(options: {
@@ -1237,7 +1275,6 @@ describe('Orquestração da autenticação completa (Cenário 12) em duas etapas
 });
 
 const dummyLogoutEnv = {
-  ...process.env,
   TEST_CPF: '01234567890',
   TEST_PASSWORD: '012345',
   OTP_API_BASE_URL: 'https://api-homologacao.exemplo.com/signin-otp',
@@ -2194,7 +2231,6 @@ describe('Marco 05.2 — Descoberta e Seleção de Cenários (all e tags)', () =
 
 describe('Marco 05.2 — Orquestração de Suíte e Resiliência (runSuite)', () => {
   const dummySuiteEnv = {
-    ...process.env,
     TEST_CPF: '12345678901',
     TEST_PASSWORD: '123456',
     INVALID_SMS_CODE: '654321',
@@ -2471,7 +2507,6 @@ describe('Marco 05.2 — Orquestração de Suíte e Resiliência (runSuite)', ()
 });
 
 const dummySuiteEnv = {
-  ...process.env,
   TEST_CPF: '12345678901',
   TEST_PASSWORD: '123456',
   INVALID_SMS_CODE: '654321',
