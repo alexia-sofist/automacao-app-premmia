@@ -1,0 +1,82 @@
+appId: com.brapp.work
+tags:
+  - profile
+  - requires-otp
+  - positive
+---
+# ==============================================================================
+# Cenário 54 — Acesso e Fechamento do Perfil
+# - Captura a saudação do usuário na Home autenticada dinamicamente.
+# - Acessa o Perfil pelo componente já mapeado (profileHeaderAvatarButton).
+# - Aguarda o carregamento da tela de Perfil.
+# - Valida a correspondência da saudação entre Home e Perfil.
+# - Valida a presença do avatar ou das iniciais, conforme a conta autenticada.
+# - Valida e aciona o botão de fechamento X (profileCloseButton).
+# - Confirma o retorno à Home autenticada.
+# - Não fixa nome, iniciais ou imagem.
+# ==============================================================================
+
+# Passo 1: Inicialização dos seletores nos Page Objects
+- runFlow: ../../subflows/load-pages.yaml
+
+# Passo 2: Validação mandatória de pré-requisito dos Page Objects carregados
+- assertTrue: ${typeof output.home !== 'undefined' && output.home.authenticatedIndicator !== null && typeof output.profile !== 'undefined'}
+
+# Passo 3: Confirmação mandatória de permanência na Home autenticada
+- extendedWaitUntil:
+    visible:
+      id: ${output.home.authenticatedIndicator}
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.home.authenticatedIndicator}
+
+- assertVisible:
+    id: ${output.home.homeHeaderContainer}
+
+# Passo 4: Captura dinâmica da identificação/saudação do usuário apresentada na Home
+- assertVisible:
+    text: ${output.profile.greetingPattern}
+
+- copyTextFrom:
+    text: ${output.profile.greetingPattern}
+
+- evalScript: ${output.homeGreeting = String(maestro.copiedText).trim()}
+- assertTrue: ${typeof output.homeGreeting === 'string' && output.homeGreeting.length > 0}
+
+# Passo 5: Acesso ao Perfil pelo componente mapeado na Home
+- tapOn:
+    id: ${output.home.profileHeaderAvatarButton}
+
+# Passo 6: Aguardar o carregamento efetivo da tela de Perfil
+- extendedWaitUntil:
+    visible:
+      id: ${output.profile.favoriteGasStationCard}
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.profile.favoriteGasStationCard}
+
+# Passo 7: Validação da correspondência da saudação entre Home e Perfil
+- assertVisible:
+    text: ${output.homeGreeting}
+
+# Passo 8: Validação da presença do avatar ou das iniciais do usuário autenticado
+- assertVisible:
+    id: ${output.profile.userAvatarInitials + '|' + output.profile.userAvatarEditButton}
+
+# Passo 9: Validação e acionamento do botão X para fechar o Perfil
+- tapOn:
+    point: ${output.profile.profileCloseButton}
+
+# Passo 10: Confirmação do retorno à Home autenticada
+- extendedWaitUntil:
+    visible:
+      id: ${output.home.authenticatedIndicator}
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.home.authenticatedIndicator}
+
+- assertVisible:
+    id: ${output.home.homeHeaderContainer}

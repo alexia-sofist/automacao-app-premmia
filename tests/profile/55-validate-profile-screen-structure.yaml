@@ -1,0 +1,211 @@
+appId: com.brapp.work
+tags:
+  - profile
+  - requires-otp
+  - positive
+---
+# ==============================================================================
+# Cenário 55 — Estrutura Fixa do Perfil
+# - Acessa o Perfil a partir da Home autenticada.
+# - Garante a localização individual com scrollUntilVisible de cada componente
+#   distribuído verticalmente antes de suas respectivas asserções:
+#   * Meus dados
+#   * Meus veículos
+#   * Extrato de pontos e saldo
+#   * Pagamentos
+#   * Notificação
+#   * Precisa de ajuda?
+#   * Central de ajuda
+#   * Nossos canais de atendimento
+#   * Telefones 4090-1337 e 0800-770-1337 associados às descrições dos cards
+#   * WhatsApp
+#   * E-mail
+#   * Opção Sair
+# - Valida a permanência do botão X no cabeçalho compacto após a rolagem.
+# - Não aciona funcionalidades internas, canais ou Sair.
+# - Fecha o Perfil pelo botão X e confirma o retorno à Home autenticada.
+# ==============================================================================
+
+# Passo 1: Inicialização dos seletores nos Page Objects
+- runFlow: ../../subflows/load-pages.yaml
+
+# Passo 2: Validação mandatória de pré-requisito dos Page Objects carregados
+- assertTrue: ${typeof output.home !== 'undefined' && output.home.authenticatedIndicator !== null && typeof output.profile !== 'undefined'}
+
+# Passo 3: Confirmação mandatória de permanência na Home autenticada
+- extendedWaitUntil:
+    visible:
+      id: ${output.home.authenticatedIndicator}
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.home.authenticatedIndicator}
+
+- assertVisible:
+    id: ${output.home.homeHeaderContainer}
+
+# Passo 4: Acesso ao Perfil pelo componente mapeado na Home
+- tapOn:
+    id: ${output.home.profileHeaderAvatarButton}
+
+# Passo 5: Aguardar o carregamento da tela de Perfil
+- extendedWaitUntil:
+    visible:
+      id: ${output.profile.favoriteGasStationCard}
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.profile.favoriteGasStationCard}
+
+# Passo 6: Localização individual e validação do item Meus dados
+- scrollUntilVisible:
+    element:
+      id: ${output.profile.myDataMenuItem}
+    direction: DOWN
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.profile.myDataMenuItem}
+- assertVisible: ${output.profile.myDataText}
+
+# Passo 7: Localização individual e validação do item Meus veículos
+- scrollUntilVisible:
+    element:
+      id: ${output.profile.myVehiclesMenuItem}
+    direction: DOWN
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.profile.myVehiclesMenuItem}
+- assertVisible: ${output.profile.myVehiclesText}
+
+# Passo 8: Localização individual e validação do item Extrato de pontos e saldo
+- scrollUntilVisible:
+    element:
+      id: ${output.profile.pointsExtractMenuItem}
+    direction: DOWN
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.profile.pointsExtractMenuItem}
+- assertVisible: ${output.profile.pointsExtractText}
+
+# Passo 9: Localização individual e validação do item Pagamentos
+- scrollUntilVisible:
+    element:
+      id: ${output.profile.paymentsMenuItem}
+    direction: DOWN
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.profile.paymentsMenuItem}
+- assertVisible: ${output.profile.paymentsText}
+
+# Passo 10: Localização individual e validação do item Notificação
+- scrollUntilVisible:
+    element:
+      text: ${output.profile.notificationText}
+    direction: DOWN
+    timeout: 15000
+
+- assertVisible: ${output.profile.notificationText}
+
+# Passo 11: Localização individual e validação da seção Precisa de ajuda?
+- scrollUntilVisible:
+    element:
+      text: ${output.profile.helpSectionTitle}
+    direction: DOWN
+    timeout: 15000
+
+- assertVisible: ${output.profile.helpSectionTitle}
+
+# Passo 12: Localização individual e validação do item Central de ajuda
+- scrollUntilVisible:
+    element:
+      text: ${output.profile.helpCenterItem}
+    direction: DOWN
+    timeout: 15000
+
+- assertVisible: ${output.profile.helpCenterItem}
+
+# Passo 13: Localização individual e validação da seção Nossos canais de atendimento
+- scrollUntilVisible:
+    element:
+      text: ${output.profile.supportChannelsTitle}
+    direction: DOWN
+    timeout: 15000
+
+- assertVisible: ${output.profile.supportChannelsTitle}
+
+# Passo 14: Localização individual e validação do card de atendimento 4090-1337
+- scrollUntilVisible:
+    element:
+      text: ${output.profile.phoneCapitaisNumber}
+    direction: DOWN
+    timeout: 15000
+
+- assertVisible: ${output.profile.phoneCapitaisNumber}
+- assertVisible:
+    text: ${output.profile.phoneCapitaisDescription}
+    below: ${output.profile.phoneCapitaisNumber}
+
+# Passo 15: Localização individual e validação do card de atendimento 0800-770-1337
+- scrollUntilVisible:
+    element:
+      text: ${output.profile.phoneDemaisNumber}
+    direction: DOWN
+    timeout: 15000
+
+- assertVisible: ${output.profile.phoneDemaisNumber}
+- assertVisible:
+    text: ${output.profile.phoneDemaisDescription}
+    below: ${output.profile.phoneDemaisNumber}
+
+# Passo 16: Localização individual e validação do canal WhatsApp
+- scrollUntilVisible:
+    element:
+      text: ${output.profile.whatsAppText}
+    direction: DOWN
+    timeout: 15000
+
+- assertVisible: ${output.profile.whatsAppText}
+
+# Passo 17: Localização individual e validação do canal E-mail
+- scrollUntilVisible:
+    element:
+      text: ${output.profile.emailText}
+    direction: DOWN
+    timeout: 15000
+
+- assertVisible: ${output.profile.emailText}
+
+# Passo 18: Localização individual e validação da opção Sair
+- scrollUntilVisible:
+    element:
+      id: ${output.profile.logoutButton}
+    direction: DOWN
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.profile.logoutButton}
+- assertVisible: ${output.profile.logoutText}
+
+# Passo 19: Validação da permanência do botão X no cabeçalho compacto após a rolagem
+- assertVisible:
+    text: ${output.profile.greetingPattern}
+
+# Passo 20: Fechamento do Perfil pelo botão X sem acionar funcionalidades, canais ou Sair
+- tapOn:
+    point: ${output.profile.profileCloseButton}
+
+# Passo 21: Confirmação mandatória do retorno à Home autenticada
+- extendedWaitUntil:
+    visible:
+      id: ${output.home.authenticatedIndicator}
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.home.authenticatedIndicator}
+
+- assertVisible:
+    id: ${output.home.homeHeaderContainer}

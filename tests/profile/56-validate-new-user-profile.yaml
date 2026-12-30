@@ -1,0 +1,104 @@
+appId: com.brapp.work
+tags:
+  - profile
+  - requires-otp
+  - positive
+---
+# ==============================================================================
+# Cenário 56 — Perfil de Usuário Recém-Cadastrado
+# - Acessa o Perfil a partir da Home autenticada.
+# - Aguarda o carregamento efetivo dos componentes variáveis antes das asserções.
+# - Valida obrigatoriamente:
+#   * Posto preferido: 'Escolha um posto'
+#   * Cupons: 'Não há cupons disponíveis'
+#   * Banner: 'Cadastre seu cartão de crédito agora e ganhe tempo na hora de pagar'
+# - Associa estritamente os textos aos respectivos componentes e labels.
+# - Rejeita estados alternativos (não aceita posto já definido, cupons ou ausência do banner).
+# - Não cadastra, altera ou exclui dados.
+# - Fecha o Perfil pelo botão X e confirma o retorno à Home autenticada.
+# ==============================================================================
+
+# Passo 1: Inicialização dos seletores nos Page Objects
+- runFlow: ../../subflows/load-pages.yaml
+
+# Passo 2: Validação mandatória de pré-requisito dos Page Objects carregados
+- assertTrue: ${typeof output.home !== 'undefined' && output.home.authenticatedIndicator !== null && typeof output.profile !== 'undefined'}
+
+# Passo 3: Confirmação mandatória de permanência na Home autenticada
+- extendedWaitUntil:
+    visible:
+      id: ${output.home.authenticatedIndicator}
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.home.authenticatedIndicator}
+
+- assertVisible:
+    id: ${output.home.homeHeaderContainer}
+
+# Passo 4: Acesso ao Perfil pelo componente mapeado na Home
+- tapOn:
+    id: ${output.home.profileHeaderAvatarButton}
+
+# Passo 5: Aguardar o carregamento efetivo dos componentes variáveis
+- extendedWaitUntil:
+    visible:
+      id: ${output.profile.favoriteGasStationCard}
+    timeout: 15000
+
+- extendedWaitUntil:
+    visible:
+      id: ${output.profile.couponsCard}
+    timeout: 15000
+
+- extendedWaitUntil:
+    visible:
+      id: ${output.profile.notificationBannerCard}
+    timeout: 15000
+
+# Passo 6: Validação estrita do componente Posto Preferido (estado sem posto cadastrado)
+- assertVisible:
+    id: ${output.profile.favoriteGasStationCard}
+
+- assertVisible:
+    id: ${output.profile.favoriteGasStationLeftLabel}
+    text: ${output.profile.favoriteGasStationLeftText}
+
+- assertVisible:
+    id: ${output.profile.favoriteGasStationRightLabel}
+    text: ${output.profile.favoriteGasStationRightText}
+
+# Passo 7: Validação estrita do componente Cupons (estado sem cupons disponíveis)
+- assertVisible:
+    id: ${output.profile.couponsCard}
+
+- assertVisible:
+    id: ${output.profile.couponsLeftLabel}
+    text: ${output.profile.couponsLeftText}
+
+- assertVisible:
+    id: ${output.profile.couponsRightLabel}
+    text: ${output.profile.couponsRightText}
+
+# Passo 8: Validação estrita do Banner de Notificação (convite de cadastro de cartão)
+- assertVisible:
+    id: ${output.profile.notificationBannerCard}
+
+- assertVisible:
+    text: ${output.profile.notificationBannerText}
+
+# Passo 9: Fechamento do Perfil pelo botão X sem realizar alterações cadastrais
+- tapOn:
+    point: ${output.profile.profileCloseButton}
+
+# Passo 10: Confirmação mandatória do retorno à Home autenticada
+- extendedWaitUntil:
+    visible:
+      id: ${output.home.authenticatedIndicator}
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.home.authenticatedIndicator}
+
+- assertVisible:
+    id: ${output.home.homeHeaderContainer}
