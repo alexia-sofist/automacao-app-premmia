@@ -1,0 +1,627 @@
+appId: com.brapp.work
+tags:
+  - exchange
+  - points
+  - redeem
+  - payment
+  - manual-payment
+  - requires-otp
+  - positive
+  - transactional
+---
+# ==============================================================================
+# Cenário 53 — Resgate Smiles com Pontos e Cartão de Teste (Transacional)
+# Valida integralmente o resgate unitário da oferta específica Smiles:
+# '10.000 milhas Smiles + 40% de bônus exclusivo', utilizando pontos e complemento
+# financeiro pago com cartão de teste previamente cadastrado.
+#
+# Etapas do fluxo:
+# - Etapa A: Verificação de segurança transacional, captura do saldo inicial na Home
+#            e levantamento da referência inicial em Meus cupons -> Parceiros externos.
+# - Etapa B: Acesso à aba Trocar e seleção exclusiva da oferta Smiles (no carrossel
+#            ou via busca direta como fallback).
+# - Etapa C: Validação e captura dinâmica dos detalhes do produto: quantidade unitária (1),
+#            custo em pontos e reais, validação do teto operacional (R$ 10,00),
+#            conferência do saldo suficiente e cálculo do saldo esperado.
+# - Etapa D: Modal de confirmação: validação do resumo, prazo e aviso de CPF,
+#            validação do botão Continuar inicialmente desabilitado, aceite do
+#            regulamento e habilitação do botão Continuar.
+# - Etapa E: Finalizar pagamento (Checkout): seção Seu resgate, itens, garantia e
+#            validação estrita do cartão autorizado (TEST_PAYMENT_CARD_REF) e valor
+#            associado, garantia de não uso de Saldo Premmia em reais e revalidação
+#            das precondições transacionais.
+# - Etapa F: Acionamento único de Pagar (retryTapIfNoChange: false), espera condicional
+#            pelo processamento (até 120s) e validação da tela de sucesso do resgate.
+# - Etapa G: Navegação via 'Ver resgate' até Meus cupons -> Parceiros externos -> Ver todos
+#            e validação do novo resgate Smiles com status 'Em análise'.
+# - Etapa H: Retorno à Home e validação do débito imediato e exato do saldo de pontos:
+#            Saldo final = Saldo inicial - Pontos consumidos.
+# ==============================================================================
+
+# Passo 1: Inicialização dos seletores nos Page Objects
+- runFlow: ../../subflows/load-pages.yaml
+
+# Passo 2: Validação mandatória de pré-requisito dos Page Objects carregados
+- assertTrue: ${typeof output.home !== 'undefined' && typeof output.exchange !== 'undefined' && typeof output.payment !== 'undefined'}
+
+# Passo 3: Verificação mandatória da autorização transacional e validação estrita do formato do cartão
+- assertTrue: ${typeof ALLOW_TEST_PAYMENT === 'string' && ALLOW_TEST_PAYMENT === 'true'}
+- assertTrue: ${typeof TEST_PAYMENT_CARD_REF === 'string' && output.payment.validateCardReferenceFormat(TEST_PAYMENT_CARD_REF)}
+
+# Geração do padrão regex literal delimitado estritamente para o cartão de teste autorizado
+- evalScript: ${output.cardPattern = output.payment.formatCardPattern(TEST_PAYMENT_CARD_REF)}
+
+# ==============================================================================
+# ETAPA A — Saldo Inicial na Home e Levantamento de Referência em Meus Cupons
+# ==============================================================================
+
+# Passo 4: Confirmação mandatória de permanência na Home autenticada
+- extendedWaitUntil:
+    visible:
+      id: ${output.home.authenticatedIndicator}
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.home.authenticatedIndicator}
+
+# Passo 5: Captura dinâmica do saldo de pontos inicial na Home (sem clicar no saldo)
+- assertVisible:
+    id: ${output.home.homePointsValueText}
+
+- copyTextFrom:
+    id: ${output.home.homePointsValueText}
+
+- evalScript: ${output.initialBalanceRaw = String(maestro.copiedText)}
+- evalScript: ${output.initialBalance = output.exchange.parsePoints(output.initialBalanceRaw)}
+- assertTrue: ${typeof output.initialBalance === 'number' && !isNaN(output.initialBalance) && output.initialBalance > 0}
+
+# Passo 6: Acesso à aba Cupons para registrar a referência pré-existente de parceiros externos
+- tapOn:
+    id: ${output.exchange.bottomBarCouponsButton}
+
+- extendedWaitUntil:
+    visible:
+      id: ${output.exchange.myCouponsHeaderTitle}
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.exchange.myCouponsHeaderTitle}
+
+# Passo 7: Rolagem até a seção 'Parceiros externos' e acesso ao 'Ver todos'
+- scrollUntilVisible:
+    element:
+      text: ${output.exchange.externalPartnersSectionTitle}
+    direction: DOWN
+    timeout: 15000
+    speed: 40
+
+- assertVisible:
+    text: ${output.exchange.externalPartnersSectionTitle}
+
+- tapOn:
+    id: ${output.exchange.externalPartnersSeeAllButton}
+
+- extendedWaitUntil:
+    visible:
+      text: ${output.exchange.externalPartnersScreenTitle}
+    timeout: 15000
+
+- assertVisible:
+    text: ${output.exchange.externalPartnersScreenTitle}
+
+# Passo 8: Registro de pré-condição: validação de que NÃO há resgate prévio da oferta Smiles com status 'Em análise'
+- assertNotVisible:
+    id: ${output.exchange.couponCard}
+    containsDescendants:
+      - text: ${output.exchange.partnerSmilesName}
+      - text: ${output.exchange.smilesOfferTitle}
+      - text: ${output.exchange.statusInAnalysis}
+
+# Passo 9: Retorno de Parceiros externos para Meus cupons e de volta à Home
+- tapOn:
+    id: ${output.exchange.headerBackButton}
+
+- extendedWaitUntil:
+    visible:
+      id: ${output.exchange.myCouponsHeaderTitle}
+    timeout: 15000
+
+- tapOn:
+    id: ${output.home.bottomBarHomeButton}
+
+- extendedWaitUntil:
+    visible:
+      id: ${output.home.authenticatedIndicator}
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.home.authenticatedIndicator}
+
+# ==============================================================================
+# ETAPA B — Acesso a Trocar e Seleção da Oferta Smiles
+# ==============================================================================
+
+# Passo 10: Navegação da Home até a tela Trocar Pontos
+- tapOn:
+    id: ${output.home.bottomBarTrocarButton}
+
+- extendedWaitUntil:
+    visible: ${output.exchange.exchangeTitle}
+    timeout: 15000
+
+- assertVisible: ${output.exchange.exchangeTitle}
+
+# Passo 11: Seleção exclusiva da oferta '10.000 milhas Smiles + 40% de bônus exclusivo'
+- evalScript: ${output.offerSelected = false}
+
+# Tentativa 1: Oferta disponível no carrossel superior de destaque
+- runFlow:
+    when:
+      visible:
+        id: ${output.exchange.carouselCardSmiles}
+    commands:
+      - tapOn:
+          id: ${output.exchange.carouselCardSmiles}
+      - evalScript: ${output.offerSelected = true}
+
+# Tentativa 2: Carrossel com o card Smiles visível pelo texto da oferta
+- runFlow:
+    when:
+      true: ${output.offerSelected === false}
+      visible:
+        text: ${output.exchange.smilesOfferTitle}
+    commands:
+      - tapOn:
+          text: ${output.exchange.smilesOfferTitle}
+      - evalScript: ${output.offerSelected = true}
+
+# Tentativa 3: Fallback via busca direta na tela Trocar caso o carrossel tenha rotacionado
+- runFlow:
+    when:
+      true: ${output.offerSelected === false}
+    commands:
+      - assertVisible:
+          id: ${output.exchange.searchInput}
+      - tapOn:
+          id: ${output.exchange.searchInput}
+      - extendedWaitUntil:
+          visible:
+            id: ${output.exchange.searchScreenInput}
+          timeout: 10000
+      - inputText: ${output.exchange.smilesOfferSearchQuery}
+      - pressKey: Enter
+      - extendedWaitUntil:
+          visible:
+            id: ${output.exchange.searchResultsContainer}
+          timeout: 15000
+      - assertVisible:
+          text: ${output.exchange.smilesOfferTitle}
+      - tapOn:
+          text: ${output.exchange.smilesOfferTitle}
+      - evalScript: ${output.offerSelected = true}
+
+# Confirmação de que a oferta Smiles foi localizada e selecionada
+- assertTrue: ${output.offerSelected === true}
+
+# ==============================================================================
+# ETAPA C — Validação e Captura Dinâmica dos Detalhes do Produto
+# ==============================================================================
+
+# Passo 12: Aguardo condicional do carregamento da tela de detalhes do produto
+- extendedWaitUntil:
+    visible:
+      id: ${output.exchange.productDetailsTitle}
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.exchange.productDetailsTitle}
+    text: ${output.exchange.smilesOfferTitle}
+
+# Passo 13: Validação da quantidade unitária inicial igual a 1
+- assertVisible:
+    id: ${output.exchange.productDetailsQuantityText}
+    text: ${output.exchange.productDetailsQuantityOne}
+
+# Passo 14: Captura dinâmica dos custos de pontos e reais separadamente
+- copyTextFrom:
+    id: ${output.exchange.productDetailsPriceText}
+
+- evalScript: ${output.rawPriceText = String(maestro.copiedText)}
+- evalScript: ${output.parsedPrice = output.exchange.parsePointsAndCents(output.rawPriceText)}
+- evalScript: ${output.unitPoints = output.parsedPrice.points}
+- evalScript: ${output.unitCents = output.parsedPrice.cents}
+
+# Passo 15: Validação estrita dos componentes financeiros capturados
+- assertTrue: ${typeof output.unitPoints === 'number' && !isNaN(output.unitPoints) && output.unitPoints > 0}
+- assertTrue: ${typeof output.unitCents === 'number' && !isNaN(output.unitCents) && output.unitCents > 0}
+
+# Passo 16: Verificação mandatória do teto operacional autorizado (R$ 10,00 = 1000 centavos)
+- assertTrue: ${output.exchange.validateOperationalMaxCents(output.unitCents)}
+
+# Passo 17: Cálculo dos totais para uma unidade e verificação de saldo de pontos suficiente
+- evalScript: ${output.totalExpectedPoints = output.unitPoints}
+- evalScript: ${output.totalExpectedCents = output.unitCents}
+- evalScript: ${output.expectedAmountPattern = output.payment.formatCentsToPattern(output.totalExpectedCents)}
+- assertTrue: ${output.exchange.isBalanceSufficient(output.initialBalance, output.totalExpectedPoints)}
+
+# Passo 18: Cálculo do saldo de pontos previsto após o resgate
+- evalScript: ${output.expectedBalance = output.exchange.subtractPoints(output.initialBalance, output.totalExpectedPoints)}
+- assertTrue: ${typeof output.expectedBalance === 'number' && output.expectedBalance >= 0}
+
+# Passo 19: Validação do resumo total no rodapé dos detalhes
+- assertVisible:
+    id: ${output.exchange.productDetailsTotalContainer}
+
+# Passo 20: Acionamento do botão Resgatar para abrir o modal de confirmação
+- assertVisible:
+    id: ${output.exchange.productDetailsRedeemButton}
+    enabled: true
+
+- tapOn:
+    id: ${output.exchange.productDetailsRedeemButton}
+
+# ==============================================================================
+# ETAPA D — Modal de Confirmação com Autorização Smiles e Regulamento
+# ==============================================================================
+
+# Passo 21: Aguardo condicional do modal de confirmação do resgate da jornada Smiles
+- extendedWaitUntil:
+    visible:
+      id: ${output.exchange.confirmRegulationCheckbox}
+    timeout: 15000
+
+# Validação do título específico da jornada Smiles e resumo do resgate
+- assertVisible:
+    text: ${output.exchange.confirmSmilesModalTitle}
+
+- assertVisible: ${output.exchange.confirmModalSummarySubtitle}
+
+# Passo 22: Validação da identificação da oferta Smiles e quantidade 1x no modal
+- assertVisible:
+    id: ${output.exchange.confirmOrderItemTitle}
+    text: ${output.exchange.smilesOfferTitle}
+
+- assertVisible:
+    id: ${output.exchange.confirmOrderItemQuantity}
+    text: ${output.exchange.confirmOrderItemQuantityOne}
+
+# Passo 23: Validação do custo do item no resumo do modal
+- assertVisible:
+    id: ${output.exchange.confirmOrderItemCost}
+
+# Passo 24: Validação do saldo previsto após o resgate
+- assertVisible: ${output.exchange.confirmBalanceAfterRedeemLabel}
+- assertVisible:
+    text: ${output.exchange.formatPointsPattern(output.expectedBalance)}
+
+# Passo 25: Validação do aviso de mesmo CPF e prazo de processamento
+- assertVisible:
+    text: ${output.exchange.confirmCpfDeadlineNotice}
+
+# Passo 26: Validação de que o botão Continuar está inicialmente desabilitado
+- assertVisible:
+    id: ${output.exchange.confirmContinueButton}
+    text: ${output.exchange.confirmContinueButtonText}
+    enabled: false
+
+# Passo 27: Aceite do regulamento pelo checkbox e validação da habilitação do Continuar
+- assertVisible:
+    id: ${output.exchange.confirmRegulationCheckbox}
+
+- tapOn:
+    id: ${output.exchange.confirmRegulationCheckbox}
+
+- extendedWaitUntil:
+    visible:
+      id: ${output.exchange.confirmContinueButton}
+      text: ${output.exchange.confirmContinueButtonText}
+      enabled: true
+    timeout: 10000
+
+- assertVisible:
+    id: ${output.exchange.confirmContinueButton}
+    text: ${output.exchange.confirmContinueButtonText}
+    enabled: true
+
+# Passo 28: Acionamento de Continuar para prosseguir ao Checkout
+- tapOn:
+    id: ${output.exchange.confirmContinueButton}
+    retryTapIfNoChange: false
+
+# ==============================================================================
+# ETAPA E — Finalizar Pagamento (Checkout de Resgate)
+# ==============================================================================
+
+# Passo 29: Aguardo condicional do carregamento da tela de Checkout
+- extendedWaitUntil:
+    visible: ${output.payment.checkoutTitle}
+    timeout: 15000
+
+- assertVisible: ${output.payment.checkoutTitle}
+
+# Passo 30: Validação da seção 'Seu resgate' e dos dados do item no Checkout
+- assertVisible:
+    text: ${output.exchange.checkoutYourRedeemTitle}
+
+- assertVisible:
+    id: ${output.payment.checkoutOrderItemTitle}
+    text: ${output.exchange.smilesOfferTitle}
+
+- assertVisible:
+    id: ${output.payment.checkoutOrderItemValue}
+
+# Passo 31: Garantia da seleção do cartão de teste autorizado na seção Meios de pagamento
+- runFlow:
+    when:
+      notVisible: ${output.cardPattern}
+    commands:
+      - assertVisible:
+          id: ${output.payment.checkoutPaymentMethodChangeButton}
+      - tapOn:
+          id: ${output.payment.checkoutPaymentMethodChangeButton}
+      - extendedWaitUntil:
+          visible: ${output.payment.paymentMethodsTitle}
+          timeout: 15000
+      - assertVisible: ${output.payment.paymentMethodsSubtitle}
+      - assertVisible:
+          text: ${output.cardPattern}
+          index: 0
+      - assertNotVisible:
+          text: ${output.cardPattern}
+          index: 1
+      - tapOn:
+          text: ${output.cardPattern}
+      - assertVisible:
+          id: ${output.payment.paymentMethodsContinueButton}
+          enabled: true
+      - tapOn:
+          id: ${output.payment.paymentMethodsContinueButton}
+      - extendedWaitUntil:
+          visible: ${output.payment.checkoutTitle}
+          timeout: 15000
+      # Revalidação mandatória dos valores em pontos e reais no rodapé após alteração do meio de pagamento
+      - copyTextFrom:
+          id: ${output.payment.checkoutTotalText}
+      - evalScript: ${output.revalidatedTotal = output.exchange.parsePointsAndCents(String(maestro.copiedText))}
+      - assertTrue: ${output.revalidatedTotal.points === output.totalExpectedPoints}
+      - assertTrue: ${output.revalidatedTotal.cents === output.totalExpectedCents}
+
+# Passo 32: Comprovação de unicidade do cartão de teste autorizado no Checkout
+- assertVisible:
+    text: ${output.cardPattern}
+    index: 0
+
+- assertNotVisible:
+    text: ${output.cardPattern}
+    index: 1
+
+# Passo 33: Validação financeira do valor associado especificamente ao cartão
+- assertVisible:
+    id: ${output.payment.checkoutPaymentMethodItem}
+    containsDescendants:
+      - text: ${output.cardPattern}
+      - text: ${output.expectedAmountPattern}
+
+# Passo 34: Validação dos valores efetivamente apresentados em pontos e reais no rodapé do Checkout
+- assertVisible:
+    id: ${output.payment.checkoutTotalText}
+
+- copyTextFrom:
+    id: ${output.payment.checkoutTotalText}
+
+- evalScript: ${output.checkoutTotalParsed = output.exchange.parsePointsAndCents(String(maestro.copiedText))}
+- assertTrue: ${output.checkoutTotalParsed.points === output.totalExpectedPoints}
+- assertTrue: ${output.checkoutTotalParsed.cents === output.totalExpectedCents}
+
+# Passo 35: Garantia de que Saldo Premmia em reais não está sendo debitado
+- runFlow:
+    when:
+      visible:
+        id: ${output.payment.checkoutVoucherSwitch}
+        checked: true
+    commands:
+      - tapOn:
+          id: ${output.payment.checkoutVoucherSwitch}
+
+# Passo 36: Revalidação estrita das precondições transacionais e valores do rodapé imediatamente antes de Pagar
+- assertTrue: ${typeof ALLOW_TEST_PAYMENT === 'string' && ALLOW_TEST_PAYMENT === 'true'}
+- assertTrue: ${typeof TEST_PAYMENT_CARD_REF === 'string' && output.payment.validateCardReferenceFormat(TEST_PAYMENT_CARD_REF)}
+- assertTrue: ${output.exchange.validateOperationalMaxCents(output.totalExpectedCents)}
+
+# Revalidação final dos valores de pontos e reais em checkoutTotalText antes de acionar Pagar
+- copyTextFrom:
+    id: ${output.payment.checkoutTotalText}
+
+- evalScript: ${output.prePayTotal = output.exchange.parsePointsAndCents(String(maestro.copiedText))}
+- assertTrue: ${output.prePayTotal.points === output.totalExpectedPoints}
+- assertTrue: ${output.prePayTotal.cents === output.totalExpectedCents}
+
+# Passo 37: Validação da habilitação do botão Pagar
+- assertVisible:
+    id: ${output.payment.checkoutPayButton}
+    enabled: true
+
+# ==============================================================================
+# ETAPA F — Efetivação do Pagamento e Confirmação do Resgate
+# ==============================================================================
+
+# Passo 38: Acionamento estritamente único do botão Pagar (sem retentativa automática)
+- tapOn:
+    id: ${output.payment.checkoutPayButton}
+    retryTapIfNoChange: false
+
+# Passo 39: Aguardo condicional do processamento do pagamento (limite de até 120s)
+- extendedWaitUntil:
+    visible:
+      id: ${output.exchange.successContainer}
+    timeout: 120000
+
+- assertVisible:
+    id: ${output.exchange.successContainer}
+
+# Passo 40: Validação dos títulos de confirmação do resgate
+- assertVisible:
+    id: ${output.exchange.successTitle}
+    text: ${output.exchange.successTitlePronto}
+
+- assertVisible: ${output.exchange.successTitleConfirmed}
+
+# Passo 41: Validação do resumo do produto e quantidade na tela de sucesso
+- assertVisible:
+    id: ${output.exchange.successOrderItemTitle}
+    text: ${output.exchange.smilesOfferTitle}
+
+- assertVisible:
+    id: ${output.exchange.successOrderItemQuantity}
+    text: '(?i).*1x?.*'
+
+# Passo 42: Validação do aviso de aprovação pendente do parceiro
+- assertVisible:
+    text: ${output.exchange.successPartnerApprovalNotice}
+
+# Passo 43: Validação da seção 'Resgatou com' e valores consumidos (pontos e cartão)
+- assertVisible: ${output.exchange.successRedeemedWithHeader}
+
+- assertVisible:
+    text: ${output.exchange.formatPointsPattern(output.totalExpectedPoints)}
+    below: ${output.exchange.successRedeemedWithHeader}
+
+- assertVisible:
+    text: ${output.cardPattern}
+    below: ${output.exchange.successRedeemedWithHeader}
+
+- assertVisible:
+    text: ${output.expectedAmountPattern}
+    below: ${output.exchange.successRedeemedWithHeader}
+
+# ==============================================================================
+# ETAPA G — Validação do Novo Resgate em Parceiros Externos (Status Em análise)
+# ==============================================================================
+
+# Passo 44: Acionamento do botão 'Ver resgate' para navegar até Meus cupons
+- assertVisible:
+    id: ${output.exchange.successViewRedeemAirlineMilesButton}
+
+- tapOn:
+    id: ${output.exchange.successViewRedeemAirlineMilesButton}
+
+# Passo 45: Aguardo da tela Meus cupons
+- extendedWaitUntil:
+    visible:
+      id: ${output.exchange.myCouponsHeaderTitle}
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.exchange.myCouponsHeaderTitle}
+
+# Passo 46: Rolagem até a seção 'Parceiros externos' e acesso exclusivo ao 'Ver todos'
+- scrollUntilVisible:
+    element:
+      text: ${output.exchange.externalPartnersSectionTitle}
+    direction: DOWN
+    timeout: 15000
+    speed: 40
+
+- assertVisible:
+    text: ${output.exchange.externalPartnersSectionTitle}
+
+- tapOn:
+    id: ${output.exchange.externalPartnersSeeAllButton}
+
+- extendedWaitUntil:
+    visible:
+      text: ${output.exchange.externalPartnersScreenTitle}
+    timeout: 15000
+
+# Passo 47: Validação do título da tela de parceiros externos
+- assertVisible:
+    text: ${output.exchange.externalPartnersScreenTitle}
+
+# Passo 48: Localização e validação do novo resgate com status 'Em análise' (sem assumir primeira posição)
+- scrollUntilVisible:
+    element:
+      text: ${output.exchange.statusInAnalysis}
+    direction: DOWN
+    timeout: 15000
+    speed: 40
+
+- assertVisible:
+    text: ${output.exchange.statusInAnalysis}
+
+# Passo 49: Validação da associação estrita da oferta e parceiro Smiles ao mesmo card do status 'Em análise'
+- assertVisible:
+    text: ${output.exchange.partnerSmilesName}
+    leftOf: ${output.exchange.statusInAnalysis}
+
+- assertVisible:
+    text: ${output.exchange.smilesOfferTitle}
+    leftOf: ${output.exchange.statusInAnalysis}
+
+# ==============================================================================
+# ETAPA H — Retorno à Home e Conferência do Débito Imediato no Saldo de Pontos
+# ==============================================================================
+
+# Passo 50: Retorno da listagem de Parceiros externos para Meus cupons
+- tapOn:
+    id: ${output.exchange.headerBackButton}
+
+- extendedWaitUntil:
+    visible:
+      id: ${output.exchange.myCouponsHeaderTitle}
+    timeout: 15000
+
+# Passo 51: Retorno à Home pela barra inferior
+- tapOn:
+    id: ${output.home.bottomBarHomeButton}
+
+- extendedWaitUntil:
+    visible:
+      id: ${output.home.authenticatedIndicator}
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.home.authenticatedIndicator}
+
+# Passo 52: Tratamento defensivo de eventuais modais na Home
+- runFlow:
+    when:
+      visible:
+        id: ${output.payment.rewardModalDismissButton}
+    commands:
+      - tapOn:
+          id: ${output.payment.rewardModalDismissButton}
+
+- runFlow:
+    when:
+      visible:
+        id: ${output.payment.ratingModalDismissButton}
+    commands:
+      - tapOn:
+          id: ${output.payment.ratingModalDismissButton}
+
+- runFlow:
+    when:
+      visible:
+        id: ${output.home.homePopupCloseButton}
+    commands:
+      - tapOn:
+          id: ${output.home.homePopupCloseButton}
+
+# Passo 53: Aguardo condicional e captura do saldo final de pontos atualizado
+- extendedWaitUntil:
+    visible:
+      id: ${output.home.homePointsValueText}
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.home.homePointsValueText}
+
+- copyTextFrom:
+    id: ${output.home.homePointsValueText}
+
+- evalScript: ${output.finalBalanceRaw = String(maestro.copiedText)}
+- evalScript: ${output.finalBalance = output.exchange.parsePoints(output.finalBalanceRaw)}
+
+# Passo 54: Validação estrita do débito imediato: Saldo final === Saldo inicial - Pontos consumidos
+- assertTrue: ${typeof output.finalBalance === 'number' && !isNaN(output.finalBalance)}
+- assertTrue: ${output.finalBalance === output.expectedBalance}

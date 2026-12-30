@@ -78,13 +78,13 @@ export function isScenarioEligibleForResume(scenarioId: string): boolean {
 
 /**
  * Determina se um cenário é transacional e requer autorização explícita (--allow-test-payment).
- * Cenários transacionais: 33 (cartão de teste), 35 (saldo parcial + cartão)
- * e 36 (pagamento adaptativo com saldo).
+ * Cenários transacionais: 33 (cartão de teste), 35 (saldo parcial + cartão),
+ * 36 (pagamento adaptativo com saldo) e 53 (resgate Smiles com pontos e cartão).
  */
 export function isTransactionalScenario(scenarioId?: string): boolean {
   if (!scenarioId) return false;
-  const normalized = String(scenarioId).padStart(2, '0');
-  return normalized === '33' || normalized === '35' || normalized === '36';
+  const normalized = String(scenarioId).trim().replace(/^0*(\d+).*$/, '$1').padStart(2, '0');
+  return normalized === '33' || normalized === '35' || normalized === '36' || normalized === '53';
 }
 
 /**
@@ -747,7 +747,7 @@ export function parseCliArgs(args: string[]): {
     (ids !== undefined || tag !== undefined || positionalArgs[0]?.toLowerCase() === 'all')
   ) {
     throw new ScenarioSelectionError(
-      "[ERRO] A opcao --allow-test-payment e compativel exclusivamente com a execucao individual de cenario transacional (33, 35 ou 36) (incompativel com --ids, --tag e 'all').",
+      "[ERRO] A opcao --allow-test-payment e compativel exclusivamente com a execucao individual de cenario transacional (33, 35, 36 ou 53) (incompativel com --ids, --tag e 'all').",
       'INCOMPATIBLE_OPTIONS'
     );
   }
@@ -765,7 +765,7 @@ export function parseCliArgs(args: string[]): {
     const normalizedTarget = target ? target.replace(/^0*(\d+).*$/, '$1').padStart(2, '0') : undefined;
     if (!normalizedTarget || !isTransactionalScenario(normalizedTarget)) {
       throw new ScenarioSelectionError(
-        '[ERRO] A opcao --allow-test-payment e restrita exclusivamente aos cenarios transacionais 33, 35 e 36.',
+        '[ERRO] A opcao --allow-test-payment e restrita exclusivamente aos cenarios transacionais 33, 35, 36 e 53.',
         'INCOMPATIBLE_OPTIONS'
       );
     }

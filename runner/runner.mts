@@ -142,7 +142,7 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
     }
   }
 
-  // Validação mandatória de segurança transacional para Cenários Transacionais (33, 35, 36 e 37)
+  // Validação mandatória de segurança transacional para Cenários Transacionais (33, 35, 36 e 53)
   if (isTransactionalScenario(scenario.id)) {
     if (!options.allowTestPayment) {
       throw new ScenarioSelectionError(
@@ -223,7 +223,7 @@ export async function runScenario(options: RunScenarioOptions): Promise<RunScena
     }
   } else if (options.allowTestPayment) {
     throw new ScenarioSelectionError(
-      '[ERRO] A opcao --allow-test-payment e restrita exclusivamente aos cenarios transacionais 33, 35 e 36.',
+      '[ERRO] A opcao --allow-test-payment e restrita exclusivamente aos cenarios transacionais 33, 35, 36 e 53.',
       'INCOMPATIBLE_OPTIONS'
     );
   }
@@ -2103,7 +2103,7 @@ export async function runSuite(options: RunSuiteOptions): Promise<RunSuiteResult
   if (options.allowTestPayment) {
     if (scope !== 'single' || !isTransactionalScenario(scenarios[0]?.id)) {
       throw new ScenarioSelectionError(
-        '[ERRO] A opcao --allow-test-payment e compativel exclusivamente com a execucao individual de cenario transacional (33, 35 ou 36).',
+        '[ERRO] A opcao --allow-test-payment e compativel exclusivamente com a execucao individual de cenario transacional (33, 35, 36 ou 53).',
         'INCOMPATIBLE_OPTIONS'
       );
     }

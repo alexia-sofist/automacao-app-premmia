@@ -26,6 +26,7 @@ import {
   ScenarioSelectionError,
   isScenarioEligibleForSessionReuse,
   isScenarioEligibleForResume,
+  isTransactionalScenario,
   getResumeContract,
   RESUME_CONTRACTS,
 } from './scenario-selector.mts';
@@ -5149,6 +5150,7 @@ describe('Evolução do Gerenciamento de Sessão — --reuse-session', () => {
             env: {
               ...dummySuiteEnv,
               TEST_PAYMENT_CARD_REF: 'Visa*1234',
+              TEST_PAYMENT_AMOUNT_CENTS: '',
             },
           });
         },
@@ -5764,6 +5766,318 @@ describe('Evolução do Gerenciamento de Sessão — --reuse-session', () => {
       assert.ok(surplusPattern.test('Total disponível: R$ 181,32'));
       assert.ok(surplusPattern.test('Total disponivel: R$ 181,32'));
       assert.ok(!surplusPattern.test('Total disponível: R$ 231,34'));
+    });
+  });
+
+  describe('Marco — Proteção Transacional do Cenário 53 (Resgate Smiles com pontos e cartão)', () => {
+    // Carrega isoladamente o Page Object exchange.js em sandbox seguro
+    const exchangeJsPath = path.resolve(projectRoot, 'pages', 'exchange.js');
+    const exchangeJsCode = fs.readFileSync(exchangeJsPath, 'utf-8');
+    const sandbox: { output: { exchange?: any } } = { output: {} };
+    vm.runInNewContext(exchangeJsCode, sandbox);
+    const exchange = sandbox.output.exchange;
+
+    it('deve reconhecer o cenário 53 como transacional em isTransactionalScenario', () => {
+      assert.strictEqual(isTransactionalScenario('53'), true);
+      assert.strictEqual(isTransactionalScenario('053'), true);
+      assert.strictEqual(isTransactionalScenario('33'), true);
+      assert.strictEqual(isTransactionalScenario('35'), true);
+      assert.strictEqual(isTransactionalScenario('36'), true);
+      assert.strictEqual(isTransactionalScenario('52'), false);
+      assert.strictEqual(isTransactionalScenario('22'), false);
+      assert.strictEqual(isTransactionalScenario('01'), false);
+    });
+
+    it('deve aceitar o cenário 53 com autorização válida e repassar parâmetros ao Maestro', async () => {
+      const capturedCommands: Array<{ yaml: string; args: string[] }> = [];
+      const mockSpawn = (_cmd: string, args: string[]) => {
+        const yaml = path.basename(args[args.length - 1]);
+        capturedCommands.push({ yaml, args: [...args] });
+        return createMockChildProcess({ exitCode: 0 });
+      };
+      const mockFetch = createMockFetch('654321', false, 200);
+
+      const originalLog = console.log;
+      console.log = () => {};
+      try {
+        const result = await runScenario({
+          target: '53',
+          reuseSession: true,
+          allowTestPayment: true,
+          projectRoot,
+          sessionId: 'test_scenario_53_authorized',
+          env: {
+            ...dummySuiteEnv,
+            TEST_PAYMENT_CARD_REF: 'Visa*1234',
+          },
+          spawnFn: mockSpawn as any,
+          fetchFn: mockFetch as any,
+          sessionState: { status: 'UNKNOWN' },
+        });
+
+        assert.strictEqual(result.status, 'PASS');
+        assert.strictEqual(result.exitCode, 0);
+        assert.ok(capturedCommands.length >= 2);
+        const lastCmd = capturedCommands[capturedCommands.length - 1];
+        assert.strictEqual(lastCmd.yaml, '53-validate-mixed-redemption-with-points-and-card.yaml');
+        assert.ok(lastCmd.args.includes('ALLOW_TEST_PAYMENT=true'));
+        assert.ok(lastCmd.args.includes('TEST_PAYMENT_CARD_REF=Visa*1234'));
+      } finally {
+        console.log = originalLog;
+      }
+    });
+
+    it('deve aceitar o cenário 53 via runSuite com autorização válida', async () => {
+      const mockSpawn = () => createMockChildProcess({ exitCode: 0 });
+      const mockFetch = createMockFetch('654321', false, 200);
+
+      const originalLog = console.log;
+      console.log = () => {};
+      try {
+        const result = await runSuite({
+          target: '53',
+          reuseSession: true,
+          allowTestPayment: true,
+          projectRoot,
+          sessionId: 'test_suite_53_authorized',
+          env: {
+            ...dummySuiteEnv,
+            TEST_PAYMENT_CARD_REF: 'Visa*1234',
+          },
+          spawnFn: mockSpawn as any,
+          fetchFn: mockFetch as any,
+        });
+
+        assert.strictEqual(result.status, 'PASS');
+        assert.strictEqual(result.exitCode, 0);
+        assert.strictEqual(result.results.length, 1);
+        assert.strictEqual(result.results[0].scenario.id, '53');
+      } finally {
+        console.log = originalLog;
+      }
+    });
+
+    it('deve rejeitar o cenário 53 sem autorização explícita (--allow-test-payment)', async () => {
+      assert.throws(
+        () => parseCliArgs(['53', '--reuse-session']),
+        (err: any) =>
+          err instanceof ScenarioSelectionError && err.code === 'ALLOW_TEST_PAYMENT_REQUIRED'
+      );
+
+      await assert.rejects(
+        async () => {
+          await runScenario({
+            target: '53',
+            reuseSession: true,
+            projectRoot,
+            env: {
+              ...dummySuiteEnv,
+              TEST_PAYMENT_CARD_REF: 'Visa*1234',
+            },
+          });
+        },
+        (err: any) =>
+          err instanceof ScenarioSelectionError && err.code === 'ALLOW_TEST_PAYMENT_REQUIRED'
+      );
+
+      await assert.rejects(
+        async () => {
+          await runSuite({
+            target: '53',
+            reuseSession: true,
+            projectRoot,
+            env: {
+              ...dummySuiteEnv,
+              TEST_PAYMENT_CARD_REF: 'Visa*1234',
+            },
+          });
+        },
+        (err: any) =>
+          err instanceof ScenarioSelectionError && err.code === 'ALLOW_TEST_PAYMENT_REQUIRED'
+      );
+    });
+
+    it('deve rejeitar o cenário 53 sem --reuse-session', () => {
+      assert.throws(
+        () => parseCliArgs(['53', '--allow-test-payment']),
+        (err: any) => err instanceof ScenarioSelectionError && err.code === 'INCOMPATIBLE_OPTIONS'
+      );
+    });
+
+    it('deve rejeitar o cenário 53 com combinações incompatíveis (--clear-state, --resume, --ids)', () => {
+      assert.throws(
+        () => parseCliArgs(['53', '--reuse-session', '--allow-test-payment', '--clear-state']),
+        (err: any) => err instanceof ScenarioSelectionError && err.code === 'INCOMPATIBLE_OPTIONS'
+      );
+      assert.throws(
+        () => parseCliArgs(['53', '--reuse-session', '--allow-test-payment', '--resume']),
+        (err: any) => err instanceof ScenarioSelectionError && err.code === 'INCOMPATIBLE_OPTIONS'
+      );
+      assert.throws(
+        () => parseCliArgs(['--ids', '53', '--reuse-session', '--allow-test-payment']),
+        (err: any) => err instanceof ScenarioSelectionError && err.code === 'INCOMPATIBLE_OPTIONS'
+      );
+    });
+
+    it('deve excluir explicitamente o cenário 53 das seleções convencionais (all e --tag)', () => {
+      const originalLog = console.log;
+      console.log = () => {};
+      try {
+        const allSelection = resolveScenarioSelection({ target: 'all', projectRoot });
+        assert.strictEqual(
+          allSelection.scenarios.some((s) => s.id === '53'),
+          false,
+          'Cenário 53 NÃO deve estar presente na seleção all'
+        );
+
+        const tagExchangeSelection = resolveScenarioSelection({ tag: 'exchange', projectRoot });
+        assert.strictEqual(
+          tagExchangeSelection.scenarios.some((s) => s.id === '53'),
+          false,
+          'Cenário 53 NÃO deve estar presente na seleção por tag exchange'
+        );
+
+        const tagPaymentSelection = resolveScenarioSelection({ tag: 'payment', projectRoot });
+        assert.strictEqual(
+          tagPaymentSelection.scenarios.some((s) => s.id === '53'),
+          false,
+          'Cenário 53 NÃO deve estar presente na seleção por tag payment'
+        );
+      } finally {
+        console.log = originalLog;
+      }
+    });
+
+    it('deve rejeitar listas --ids que incluam o cenário 53', () => {
+      assert.throws(
+        () => selectScenariosByIds('53', projectRoot),
+        (err: any) =>
+          err instanceof ScenarioSelectionError &&
+          err.code === 'TRANSACTIONAL_SCENARIO_NOT_ALLOWED'
+      );
+
+      assert.throws(
+        () => selectScenariosByIds('37,53', projectRoot),
+        (err: any) =>
+          err instanceof ScenarioSelectionError &&
+          err.code === 'TRANSACTIONAL_SCENARIO_NOT_ALLOWED'
+      );
+    });
+
+    it('deve rejeitar o cenário 53 com TEST_PAYMENT_CARD_REF ausente ou inválido', async () => {
+      await assert.rejects(
+        async () => {
+          await runScenario({
+            target: '53',
+            reuseSession: true,
+            allowTestPayment: true,
+            projectRoot,
+            env: {
+              ...dummySuiteEnv,
+              TEST_PAYMENT_CARD_REF: '',
+            },
+          });
+        },
+        (err: any) => err instanceof ScenarioSelectionError && err.code === 'MISSING_CONFIG'
+      );
+
+      await assert.rejects(
+        async () => {
+          await runScenario({
+            target: '53',
+            reuseSession: true,
+            allowTestPayment: true,
+            projectRoot,
+            env: {
+              ...dummySuiteEnv,
+              TEST_PAYMENT_CARD_REF: '4111111111111111',
+            },
+          });
+        },
+        (err: any) => err instanceof ScenarioSelectionError && err.code === 'INVALID_CARD_REF'
+      );
+    });
+
+    it('não deve realizar reexecução automática após resultado transacional inconclusivo no cenário 53', async () => {
+      const capturedCommands: Array<{ yaml: string; args: string[] }> = [];
+      const mockSpawn = (_cmd: string, args: string[]) => {
+        const yaml = path.basename(args[args.length - 1]);
+        capturedCommands.push({ yaml, args: [...args] });
+        if (yaml === '53-validate-mixed-redemption-with-points-and-card.yaml') {
+          return createMockChildProcess({ exitCode: 1 });
+        }
+        return createMockChildProcess({ exitCode: 0 });
+      };
+      const mockFetch = createMockFetch('654321', false, 200);
+
+      const originalLog = console.log;
+      const originalWarn = console.warn;
+      let warnCalled = false;
+      console.log = () => {};
+      console.warn = (msg?: any) => {
+        if (typeof msg === 'string' && msg.includes('Resultado transacional inconclusivo')) {
+          warnCalled = true;
+        }
+      };
+
+      try {
+        const result = await runScenario({
+          target: '53',
+          reuseSession: true,
+          allowTestPayment: true,
+          projectRoot,
+          sessionId: 'test_scenario_53_failure_no_retry',
+          env: {
+            ...dummySuiteEnv,
+            TEST_PAYMENT_CARD_REF: 'Visa*1234',
+          },
+          spawnFn: mockSpawn as any,
+          fetchFn: mockFetch as any,
+          sessionState: { status: 'UNKNOWN' },
+        });
+
+        assert.strictEqual(result.status, 'FAIL');
+        assert.strictEqual(result.exitCode, 1);
+        assert.strictEqual(warnCalled, true, 'Deve emitir aviso de resultado transacional inconclusivo');
+
+        const executionsOf53 = capturedCommands.filter(
+          (c) => c.yaml === '53-validate-mixed-redemption-with-points-and-card.yaml'
+        );
+        assert.strictEqual(
+          executionsOf53.length,
+          1,
+          'Cenário 53 não deve ser reexecutado automaticamente após falha'
+        );
+      } finally {
+        console.log = originalLog;
+        console.warn = originalWarn;
+      }
+    });
+
+    it('deve validar funções de extração e teto operacional em pages/exchange.js', () => {
+      // Extração de pontos e reais combinados
+      const parsed = exchange.parsePointsAndCents('800 pts + R$ 10,00');
+      assert.strictEqual(parsed.points, 800);
+      assert.strictEqual(parsed.cents, 1000);
+
+      assert.strictEqual(exchange.extractPointsOnly('800 pts + R$ 10,00'), 800);
+      assert.strictEqual(exchange.extractCentsOnly('800 pts + R$ 10,00'), 1000);
+
+      // Não misturar com os números do título (10.000 milhas, 40%)
+      const parsedFromTitle = exchange.parsePointsAndCents('10.000 milhas smiles + 40% de bonus exclusivo, 800 pts + R$ 10,00');
+      assert.strictEqual(parsedFromTitle.points, 800);
+      assert.strictEqual(parsedFromTitle.cents, 1000);
+
+      // Identificação da oferta Smiles
+      assert.strictEqual(exchange.isSmilesOffer('10.000 milhas smiles + 40% de bonus exclusivo'), true);
+      assert.strictEqual(exchange.isSmilesOffer('10.000 milhas LATAM Pass'), false);
+
+      // Teto operacional autorizado (R$ 10,00 = 1000 centavos)
+      assert.strictEqual(exchange.validateOperationalMaxCents(1000), true);
+      assert.strictEqual(exchange.validateOperationalMaxCents(500), true);
+      assert.strictEqual(exchange.validateOperationalMaxCents(1001), false);
+      assert.strictEqual(exchange.validateOperationalMaxCents(0), false);
+      assert.strictEqual(exchange.validateOperationalMaxCents(-10), false);
     });
   });
 });
