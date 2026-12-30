@@ -1,0 +1,34 @@
+appId: com.brapp.work
+---
+# ==============================================================================
+# Subflow: Navegação compartilhada da Home autenticada até a tela Trocar Pontos
+# Garante o carregamento dos Page Objects, valida a permanência na Home autenticada,
+# aciona a aba inferior 'Trocar' (tab-bar-loyalty) e aguarda a renderização do título.
+# ==============================================================================
+
+# Passo 1: Inicialização dos seletores nos Page Objects caso ainda não carregados
+- runFlow:
+    when:
+      true: ${typeof output === 'undefined' || typeof output.home === 'undefined' || typeof output.exchange === 'undefined'}
+    file: load-pages.yaml
+
+# Passo 2: Confirmação mandatória de permanência na Home autenticada
+- extendedWaitUntil:
+    visible:
+      id: ${output.home.authenticatedIndicator}
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.home.authenticatedIndicator}
+
+# Passo 3: Acionamento da aba Trocar no menu inferior por ID comprovado
+- tapOn:
+    id: ${output.exchange.bottomBarTrocarButton}
+    retryTapIfNoChange: false
+
+# Passo 4: Espera condicional nativa e validação da tela de destino
+- extendedWaitUntil:
+    visible: ${output.exchange.exchangeTitle}
+    timeout: 15000
+
+- assertVisible: ${output.exchange.exchangeTitle}

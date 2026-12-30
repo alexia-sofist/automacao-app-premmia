@@ -1,0 +1,292 @@
+appId: com.brapp.work
+tags:
+  - exchange
+  - points
+  - redeem
+  - requires-otp
+  - positive
+---
+# ==============================================================================
+# Cenário 46 — Jornada Completa de Resgate de Cupom com Pontos e Débito na Home
+# - Etapa A: Captura dinâmica do saldo inicial na Home e navegação até Trocar Pontos.
+#            Rolagem vertical direcionada até a seção 'Cupons para você'.
+# - Etapa B: Seleção do primeiro cupom elegível disponível para resgate com pontos.
+#            Acionamento exclusivo do botão 'Resgatar' do card selecionado.
+# - Etapa C: Validação e captura dinâmica dos dados na tela de detalhes:
+#            nome do cupom, custo unitário, disponibilidade, quantidade unitária (1),
+#            total em pontos e verificação de saldo suficiente antes de avançar.
+# - Etapa D: Validação do modal de confirmação do resgate:
+#            concordância de cupom, quantidade e custo; cálculo do saldo previsto;
+#            validação do botão Confirmar desabilitado; habilitação pós-aceite do
+#            regulamento e acionamento estritamente único da confirmação.
+# - Etapa E: Confirmação de sucesso do processamento (Pronto!, Resgate confirmado,
+#            Seu resgate, Cupom e quantidade, Resgatou com Pontos e valor utilizado).
+# - Etapa F: Fechamento da tela de sucesso pelo botão X superior, aguardo do
+#            recarregamento da Home e validação estrita do débito:
+#            Saldo final = Saldo inicial - Total de pontos utilizados.
+# ==============================================================================
+
+# Passo 1: Inicialização dos seletores nos Page Objects
+- runFlow: ../../subflows/load-pages.yaml
+
+# Passo 2: Validação mandatória de pré-requisito dos Page Objects carregados
+- assertTrue: ${typeof output.home !== 'undefined' && typeof output.exchange !== 'undefined'}
+
+# ==============================================================================
+# ETAPA A — Saldo Inicial na Home e Acesso à Seção de Cupons
+# ==============================================================================
+
+# Passo 3: Confirmação mandatória de permanência na Home autenticada
+- extendedWaitUntil:
+    visible:
+      id: ${output.home.authenticatedIndicator}
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.home.authenticatedIndicator}
+
+# Passo 4: Captura dinâmica do saldo de pontos inicial na Home (sem clicar no saldo)
+- assertVisible:
+    id: ${output.home.homePointsValueText}
+
+- copyTextFrom:
+    id: ${output.home.homePointsValueText}
+
+- evalScript: ${output.initialBalanceRaw = String(maestro.copiedText)}
+- evalScript: ${output.initialBalance = output.exchange.parsePoints(output.initialBalanceRaw)}
+- assertTrue: ${typeof output.initialBalance === 'number' && !isNaN(output.initialBalance) && output.initialBalance > 0}
+
+# Passo 5: Navegação compartilhada da Home até a tela Trocar Pontos
+- runFlow:
+    file: ../../subflows/navigate-to-exchange.yaml
+
+# Passo 6: Localização da seção 'Cupons para você' através do subflow de rolagem aprovado
+- runFlow:
+    file: ../../subflows/scroll-exchange-to-element.yaml
+    env:
+      TARGET_ID: ${output.exchange.couponsSectionContainer}
+      DIRECTION: DOWN
+
+- assertVisible:
+    id: ${output.exchange.couponsSectionContainer}
+
+- assertVisible: ${output.exchange.couponsSectionTitle}
+
+# ==============================================================================
+# ETAPA B — Seleção do Cupom Elegível na Seção 'Cupons para você'
+# ==============================================================================
+
+# Passo 7: Acionamento do botão 'Resgatar' do primeiro cupom elegível
+- extendedWaitUntil:
+    visible:
+      id: ${output.exchange.couponTagButton}
+    timeout: 10000
+
+- assertVisible:
+    id: ${output.exchange.couponTagButton}
+
+- tapOn:
+    id: ${output.exchange.couponTagButton}
+    index: 0
+
+# ==============================================================================
+# ETAPA C — Validação e Captura na Tela de Detalhes do Cupom
+# ==============================================================================
+
+# Passo 8: Confirmação de chegada à tela de detalhes do cupom
+- extendedWaitUntil:
+    visible:
+      id: ${output.exchange.productDetailsTitle}
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.exchange.productDetailsTitle}
+
+# Passo 9: Mapeamento e captura dinâmica do nome do cupom selecionado
+- copyTextFrom:
+    id: ${output.exchange.productDetailsTitle}
+
+- evalScript: ${output.selectedCouponName = String(maestro.copiedText).trim()}
+- assertTrue: ${output.selectedCouponName.length > 0}
+
+# Passo 10: Validação da disponibilidade para resgate
+- assertVisible:
+    id: ${output.exchange.productDetailsAvailabilityTagText}
+
+# Passo 11: Validação de quantidade selecionada igual a uma unidade
+- assertVisible:
+    id: ${output.exchange.productDetailsQuantityText}
+    text: ${output.exchange.productDetailsQuantityOne}
+
+# Passo 12: Captura dinâmica do custo unitário em pontos
+- assertVisible:
+    id: ${output.exchange.productDetailsPriceText}
+
+- copyTextFrom:
+    id: ${output.exchange.productDetailsPriceText}
+
+- evalScript: ${output.unitCostRaw = String(maestro.copiedText).trim()}
+- evalScript: ${output.unitCost = output.exchange.parsePoints(output.unitCostRaw)}
+- assertTrue: ${typeof output.unitCost === 'number' && !isNaN(output.unitCost) && output.unitCost > 0}
+
+# Passo 13: Captura dinâmica do total em pontos na tela de detalhes
+- assertVisible:
+    id: ${output.exchange.productDetailsTotalContainer}
+
+- copyTextFrom:
+    text: ${output.exchange.productDetailsTotalValueText}
+    below: ${output.exchange.productDetailsTotalLabel}
+
+- evalScript: ${output.totalCostRaw = String(maestro.copiedText).trim()}
+- evalScript: ${output.totalCost = output.exchange.parsePoints(output.totalCostRaw)}
+- assertTrue: ${typeof output.totalCost === 'number' && !isNaN(output.totalCost) && output.totalCost > 0}
+
+# Passo 14: Validação de que o total corresponde ao custo unitário e que o saldo inicial é suficiente
+- assertTrue: ${output.totalCost === output.unitCost}
+- assertTrue: ${output.exchange.isBalanceSufficient(output.initialBalance, output.totalCost)}
+
+# Passo 15: Acionamento do botão Resgatar na tela de detalhes
+- assertVisible:
+    id: ${output.exchange.productDetailsRedeemButton}
+
+- tapOn:
+    id: ${output.exchange.productDetailsRedeemButton}
+
+# ==============================================================================
+# ETAPA D — Modal de Confirmação e Aceite do Regulamento
+# ==============================================================================
+
+# Passo 16: Validação da exibição do modal de confirmação de resgate
+- extendedWaitUntil:
+    visible: ${output.exchange.confirmModalTitle}
+    timeout: 15000
+
+- assertVisible: ${output.exchange.confirmModalTitle}
+- assertVisible: ${output.exchange.confirmModalSummarySubtitle}
+
+# Passo 17: Validação da quantidade e identificação do cupom no resumo
+- assertVisible:
+    id: ${output.exchange.confirmOrderItemQuantity}
+    text: ${output.exchange.confirmOrderItemQuantityOne}
+
+- assertVisible:
+    id: ${output.exchange.confirmOrderItemTitle}
+    text: ${output.selectedCouponName}
+
+# Passo 18: Validação do custo total no resumo
+- copyTextFrom:
+    id: ${output.exchange.confirmOrderItemCost}
+
+- evalScript: ${output.confirmCost = output.exchange.parsePoints(String(maestro.copiedText))}
+- assertTrue: ${output.confirmCost === output.totalCost}
+
+# Passo 19: Validação do saldo previsto após o resgate
+- assertVisible: ${output.exchange.confirmBalanceAfterRedeemLabel}
+- evalScript: ${output.expectedBalance = output.exchange.subtractPoints(output.initialBalance, output.totalCost)}
+- assertTrue: ${typeof output.expectedBalance === 'number' && output.expectedBalance >= 0}
+- assertVisible:
+    text: ${output.exchange.formatPointsPattern(output.expectedBalance)}
+
+# Passo 20: Validação de que o botão Confirmar está inicialmente desabilitado
+- assertVisible:
+    id: ${output.exchange.confirmRedeemButton}
+    enabled: false
+
+# Passo 21: Aceite do regulamento pelo checkbox e validação da habilitação do botão Confirmar
+- assertVisible:
+    id: ${output.exchange.confirmRegulationCheckbox}
+
+- tapOn:
+    id: ${output.exchange.confirmRegulationCheckbox}
+
+- extendedWaitUntil:
+    visible:
+      id: ${output.exchange.confirmRedeemButton}
+      enabled: true
+    timeout: 10000
+
+- assertVisible:
+    id: ${output.exchange.confirmRedeemButton}
+    enabled: true
+
+# Passo 22: Acionamento estritamente único do botão Confirmar
+- tapOn:
+    id: ${output.exchange.confirmRedeemButton}
+    retryTapIfNoChange: false
+
+# ==============================================================================
+# ETAPA E — Confirmação de Sucesso do Resgate
+# ==============================================================================
+
+# Passo 23: Espera condicional pelo processamento e exibição da tela de sucesso (até 45s)
+- extendedWaitUntil:
+    visible:
+      id: ${output.exchange.successContainer}
+    timeout: 45000
+
+- assertVisible:
+    id: ${output.exchange.successContainer}
+
+# Passo 24: Validação dos títulos comprobatórios de sucesso
+- assertVisible: ${output.exchange.successTitlePronto}
+- assertVisible: ${output.exchange.successTitleConfirmed}
+
+# Passo 25: Validação da seção 'Seu resgate' e dos dados do cupom resgatado
+- assertVisible: ${output.exchange.successYourRedeemHeader}
+
+- assertVisible:
+    id: ${output.exchange.successOrderItemQuantity}
+    text: ${output.exchange.confirmOrderItemQuantityOne}
+
+- assertVisible:
+    id: ${output.exchange.successOrderItemTitle}
+    text: ${output.selectedCouponName}
+
+# Passo 26: Validação da seção 'Resgatou com' e valor utilizado
+- assertVisible: ${output.exchange.successRedeemedWithHeader}
+- assertVisible: ${output.exchange.successPaymentMethodPoints}
+
+- copyTextFrom:
+    id: ${output.exchange.successOrderItemValue}
+
+- evalScript: ${output.successCost = output.exchange.parsePoints(String(maestro.copiedText))}
+- assertTrue: ${output.successCost === output.totalCost}
+
+# ==============================================================================
+# ETAPA F — Retorno à Home e Validação Obrigatória do Débito
+# ==============================================================================
+
+# Passo 27: Fechamento da tela de sucesso utilizando o botão X superior
+- assertVisible:
+    id: ${output.exchange.successCloseButton}
+
+- tapOn:
+    id: ${output.exchange.successCloseButton}
+
+# Passo 28: Espera condicional pelo carregamento e restauração efetiva da Home (até 45s)
+- extendedWaitUntil:
+    visible:
+      id: ${output.home.authenticatedIndicator}
+    timeout: 45000
+
+- assertVisible:
+    id: ${output.home.authenticatedIndicator}
+
+- extendedWaitUntil:
+    visible:
+      id: ${output.home.homePointsValueText}
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.home.homePointsValueText}
+
+# Passo 29: Captura dinâmica do saldo final efetivamente lido da Home
+- copyTextFrom:
+    id: ${output.home.homePointsValueText}
+
+- evalScript: ${output.finalBalanceRaw = String(maestro.copiedText)}
+- evalScript: ${output.finalBalance = output.exchange.parsePoints(output.finalBalanceRaw)}
+- assertTrue: ${typeof output.finalBalance === 'number' && !isNaN(output.finalBalance) && output.finalBalance >= 0}
+
+# Passo 30: Validação mandatória de débito: Saldo final = Saldo inicial - Total de pontos utilizados
+- assertTrue: ${output.finalBalance === (output.initialBalance - output.totalCost)}

@@ -33,10 +33,37 @@ export type SpawnFunction = (
   options: SpawnOptions
 ) => ChildProcess;
 
+export type SessionStatus = 'AUTHENTICATED' | 'LOGGED_OUT' | 'UNKNOWN';
+
+export type SessionOrigin = 'RUNNER_AUTHENTICATED' | 'OPERATOR_CONFIRMED';
+
+export type ExecutionMode = 'full' | 'resume';
+
+export type ResumeTargetState = 'MANUAL_PRODUCTS_SELECTION';
+
+export interface ResumeContract {
+  scenarioId: string;
+  targetState: ResumeTargetState;
+  description: string;
+  validationSubflow: string;
+  envVarName: string;
+}
+
+export interface SessionState {
+  status: SessionStatus;
+  authenticatedCpf?: string;
+  provenByRunner?: boolean;
+  origin?: SessionOrigin;
+  trustLost?: boolean;
+}
+
 export interface RunScenarioOptions {
   target?: string;
   scenario?: ScenarioInfo;
   clearState?: boolean;
+  reuseSession?: boolean;
+  resume?: boolean;
+  allowTestPayment?: boolean;
   projectRoot?: string;
   sessionId?: string;
   sessionDir?: string;
@@ -46,6 +73,8 @@ export interface RunScenarioOptions {
   env?: NodeJS.ProcessEnv;
   platform?: string;
   fetchFn?: typeof fetch;
+  sessionState?: SessionState;
+  probeSession?: boolean;
 }
 
 export type StepStatus = 'PASSED' | 'FAILED' | 'NOT_RUN';
@@ -57,7 +86,14 @@ export type ControlledFailureCategory =
   | 'TECHNICAL_ERROR';
 
 export interface ScenarioStepResult {
-  name: 'stage_a' | 'otp_fetch' | 'stage_b' | 'scenario_execution' | string;
+  name:
+    | 'stage_a'
+    | 'otp_fetch'
+    | 'stage_b'
+    | 'session_reuse'
+    | 'precondition_check'
+    | 'scenario_execution'
+    | string;
   description: string;
   status: StepStatus;
   exitCode?: number | null;
@@ -78,9 +114,13 @@ export interface RunScenarioResult {
   status?: ScenarioExecutionStatus;
   steps?: ScenarioStepResult[];
   failureCategory?: ControlledFailureCategory;
+  sessionOrigin?: SessionOrigin;
+  executionMode?: ExecutionMode;
+  resumeRequestedState?: string;
+  resumeState?: string;
 }
 
-export type ExecutionScope = 'single' | 'all' | 'tag';
+export type ExecutionScope = 'single' | 'all' | 'tag' | 'ids';
 
 export interface UnexecutedScenario {
   id: string;
@@ -91,13 +131,19 @@ export interface UnexecutedScenario {
 export interface RunSuiteOptions {
   target?: string;
   tag?: string;
+  ids?: string;
   clearState?: boolean;
+  reuseSession?: boolean;
+  resume?: boolean;
+  allowTestPayment?: boolean;
   projectRoot?: string;
   sessionId?: string;
   spawnFn?: SpawnFunction;
   env?: NodeJS.ProcessEnv;
   platform?: string;
   fetchFn?: typeof fetch;
+  sessionState?: SessionState;
+  probeSession?: boolean;
 }
 
 export interface RunSuiteResult {
@@ -105,6 +151,8 @@ export interface RunSuiteResult {
   sessionDir: string;
   scope: ExecutionScope;
   tag?: string;
+  ids?: string;
+  resume?: boolean;
   selectedScenarios: ScenarioInfo[];
   results: RunScenarioResult[];
   unexecutedScenarios: UnexecutedScenario[];
@@ -121,6 +169,8 @@ export interface SuiteSummaryJson {
   sessionId: string;
   scope: ExecutionScope;
   tag?: string;
+  ids?: string;
+  resume?: boolean;
   selectedScenarios: Array<{ id: string; name: string }>;
   totals: {
     total: number;
@@ -137,6 +187,10 @@ export interface SuiteSummaryJson {
     durationMs: number | null;
     exitCode: number | null;
     failureCategory?: ControlledFailureCategory;
+    sessionOrigin?: SessionOrigin;
+    executionMode?: ExecutionMode;
+    resumeRequestedState?: string;
+    resumeState?: string;
   }>;
   unexecutedScenarios: UnexecutedScenario[];
   overallStatus: ScenarioExecutionStatus;

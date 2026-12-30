@@ -1,0 +1,227 @@
+appId: com.brapp.work
+---
+# ==============================================================================
+# Subflow: Validação de Sucesso do Pagamento e Retorno à Home Autenticada
+# - Aguarda condicionalmente a conclusão do processamento na tela de sucesso.
+# - Trata o modal promocional de recompensa ("Achou, ganhou prêmios") de forma
+#   sincronizada contra renderização assíncrona, acionando a recusa comprovada "Agora não".
+# - Valida obrigatoriamente os textos "Pronto!" e "Pagamento confirmado".
+# - Aciona condicionalmente o botão de fechamento caso o modal de avaliação não esteja aberto.
+# - Trata eventual modal de avaliação ("Gostaria de avaliar?") com recusa comprovada "Não, obrigado".
+# - Aguarda o encerramento da tela de confirmação de sucesso após o tratamento do modal.
+# - Valida o retorno à Home autenticada e trata eventual popup conhecido da Home.
+# ==============================================================================
+
+# Inicialização dos seletores nos Page Objects caso ainda não carregados
+- runFlow:
+    when:
+      true: ${typeof output === 'undefined' || typeof output.payment === 'undefined' || typeof output.home === 'undefined'}
+    file: load-pages.yaml
+
+# 1. Espera condicional delimitada pela conclusão do processamento
+- extendedWaitUntil:
+    visible:
+      id: ${output.payment.paymentSuccessTitle}
+    timeout: 30000
+
+# 2. Tratamento condicional robusto do modal promocional de recompensa
+# Trata o botão de descarte se já renderizado no encerramento do processamento
+- runFlow:
+    when:
+      visible:
+        id: ${output.payment.rewardModalDismissButton}
+        text: ${output.payment.rewardModalDismissButtonText}
+    commands:
+      - tapOn:
+          id: ${output.payment.rewardModalDismissButton}
+      - extendedWaitUntil:
+          notVisible:
+            id: ${output.payment.rewardModalDismissButton}
+          timeout: 10000
+
+# Trata o modal de recompensa caso renderize assincronamente pelo título
+- runFlow:
+    when:
+      visible: ${output.payment.rewardModalTitle}
+    commands:
+      - tapOn:
+          id: ${output.payment.rewardModalDismissButton}
+          text: ${output.payment.rewardModalDismissButtonText}
+      - extendedWaitUntil:
+          notVisible:
+            id: ${output.payment.rewardModalDismissButton}
+          timeout: 10000
+
+# 3. Validação mandatória dos textos de sucesso na tela de confirmação
+- assertVisible:
+    id: ${output.payment.paymentSuccessTitle}
+    text: '(?i)^Pronto!$'
+
+- assertVisible:
+    id: ${output.payment.paymentSuccessTitle}
+    text: '(?i)^Pagamento confirmado$'
+
+# 3.1. Validação detalhada do comprovante de pagamento parcial quando solicitada
+- runFlow:
+    when:
+      true: ${typeof VALIDATE_PARTIAL_PAYMENT_RECEIPT !== 'undefined' && VALIDATE_PARTIAL_PAYMENT_RECEIPT === 'true'}
+    commands:
+      # Validação da seção Sua compra (produto e valor original)
+      - assertVisible: ${output.payment.paymentSuccessYourPurchaseTitle}
+      - assertVisible: ${EXPECTED_PRODUCT_NAME}
+      - assertVisible: ${EXPECTED_PURCHASE_AMOUNT_PATTERN}
+
+      # Validação da seção Pagou com (associação relacional estrita entre meio e valor na mesma linha)
+      - assertVisible: ${output.payment.paymentSuccessPaidWithTitle}
+
+      # Associação relacional: Saldo Premmia à esquerda e seu respectivo valor abatido à direita na mesma linha
+      - assertVisible: ${output.payment.paymentSuccessPremmiaBalanceLabel}
+
+      - assertVisible:
+          text: ${EXPECTED_BALANCE_AMOUNT_PATTERN}
+          rightOf: ${output.payment.paymentSuccessPremmiaBalanceLabel}
+
+      # Associação relacional: Cartão de teste à esquerda e seu respectivo valor restante pago à direita na mesma linha
+      - assertVisible: ${EXPECTED_CARD_PATTERN}
+
+      - assertVisible:
+          text: ${EXPECTED_CARD_AMOUNT_PATTERN}
+          rightOf: ${EXPECTED_CARD_PATTERN}
+
+# 3.2. Validação detalhada do comprovante de pagamento exclusivo com Saldo Premmia quando solicitada
+- runFlow:
+    when:
+      true: ${typeof VALIDATE_FULL_BALANCE_PAYMENT_RECEIPT !== 'undefined' && VALIDATE_FULL_BALANCE_PAYMENT_RECEIPT === 'true'}
+    commands:
+      # Validação da seção Sua compra (produto e valor original)
+      - assertVisible: ${output.payment.paymentSuccessYourPurchaseTitle}
+      - assertVisible: ${EXPECTED_PRODUCT_NAME}
+      - assertVisible: ${EXPECTED_PURCHASE_AMOUNT_PATTERN}
+
+      # Validação da seção Pagou com
+      - assertVisible: ${output.payment.paymentSuccessPaidWithTitle}
+
+      # Associação relacional: Saldo Premmia à esquerda e seu respectivo valor integral à direita na mesma linha
+      - assertVisible: ${output.payment.paymentSuccessPremmiaBalanceLabel}
+
+      - assertVisible:
+          text: ${EXPECTED_PURCHASE_AMOUNT_PATTERN}
+          rightOf: ${output.payment.paymentSuccessPremmiaBalanceLabel}
+
+      # Associação relacional: Cartão de teste à esquerda e valor zerado R$ 0,00 à direita na mesma linha
+      - assertVisible: ${EXPECTED_CARD_PATTERN}
+
+      - assertVisible:
+          text: '^R\$\s*0,00$'
+          rightOf: ${EXPECTED_CARD_PATTERN}
+
+# 3.3. Validação detalhada do comprovante de pagamento exclusivo com Cartão de Teste (saldo zero) quando solicitada
+- runFlow:
+    when:
+      true: ${typeof VALIDATE_CARD_ONLY_PAYMENT_RECEIPT !== 'undefined' && VALIDATE_CARD_ONLY_PAYMENT_RECEIPT === 'true'}
+    commands:
+      # Validação da seção Sua compra (produto e valor original)
+      - assertVisible: ${output.payment.paymentSuccessYourPurchaseTitle}
+      - assertVisible: ${EXPECTED_PRODUCT_NAME}
+      - assertVisible: ${EXPECTED_PURCHASE_AMOUNT_PATTERN}
+
+      # Validação da seção Pagou com
+      - assertVisible: ${output.payment.paymentSuccessPaidWithTitle}
+
+      # Associação relacional: Cartão de teste à esquerda e seu respectivo valor integral à direita na mesma linha
+      - assertVisible: ${EXPECTED_CARD_PATTERN}
+
+      - assertVisible:
+          text: ${EXPECTED_PURCHASE_AMOUNT_PATTERN}
+          rightOf: ${EXPECTED_CARD_PATTERN}
+
+      # Consistência financeira condicional: se o Saldo Premmia estiver visível no comprovante, exige valor de R$ 0,00
+      - runFlow:
+          when:
+            visible: ${output.payment.paymentSuccessPremmiaBalanceLabel}
+          commands:
+            - assertVisible:
+                text: '^R\$\s*0,00$'
+                rightOf: ${output.payment.paymentSuccessPremmiaBalanceLabel}
+
+# 3.4. Validação mandatória de que o comprovante foi avaliado por uma das condições esperadas
+- runFlow:
+    when:
+      true: ${typeof VALIDATE_ADAPTIVE_RECEIPT_REQUIRED !== 'undefined' && VALIDATE_ADAPTIVE_RECEIPT_REQUIRED === 'true'}
+    commands:
+      - assertTrue: ${(typeof VALIDATE_CARD_ONLY_PAYMENT_RECEIPT !== 'undefined' && VALIDATE_CARD_ONLY_PAYMENT_RECEIPT === 'true') || (typeof VALIDATE_PARTIAL_PAYMENT_RECEIPT !== 'undefined' && VALIDATE_PARTIAL_PAYMENT_RECEIPT === 'true') || (typeof VALIDATE_FULL_BALANCE_PAYMENT_RECEIPT !== 'undefined' && VALIDATE_FULL_BALANCE_PAYMENT_RECEIPT === 'true')}
+
+# 4. Acionamento do botão específico de fechamento da tela de sucesso
+# Se o modal de avaliação já estiver aberto, não aciona novamente o X; caso contrário, preserva o acionamento
+- runFlow:
+    when:
+      notVisible: ${output.payment.ratingModalTitle}
+    commands:
+      - tapOn:
+          id: ${output.payment.paymentSuccessCloseButton}
+
+# 5. Tratamento condicional robusto de eventual modal de avaliação pós-fechamento
+# Sincronização assíncrona pelo botão de recusa
+- runFlow:
+    when:
+      visible:
+        id: ${output.payment.ratingModalDismissButton}
+        text: ${output.payment.ratingModalDismissButtonText}
+    commands:
+      - tapOn:
+          id: ${output.payment.ratingModalDismissButton}
+          text: ${output.payment.ratingModalDismissButtonText}
+      - extendedWaitUntil:
+          notVisible:
+            id: ${output.payment.ratingModalDismissButton}
+          timeout: 10000
+
+# Sincronização assíncrona complementar pelo título da gaveta de avaliação
+- runFlow:
+    when:
+      visible: ${output.payment.ratingModalTitle}
+    commands:
+      - tapOn:
+          id: ${output.payment.ratingModalDismissButton}
+          text: ${output.payment.ratingModalDismissButtonText}
+      - extendedWaitUntil:
+          notVisible:
+            id: ${output.payment.ratingModalDismissButton}
+          timeout: 10000
+
+# 6. Espera condicional pelo encerramento da tela de confirmação de sucesso
+- extendedWaitUntil:
+    notVisible:
+      id: ${output.payment.paymentSuccessContainer}
+    timeout: 15000
+
+# 7. Tratamento condicional de eventual popup promocional conhecido na Home
+- runFlow:
+    when:
+      visible:
+        id: ${output.home.homePopupCloseButton}
+    commands:
+      - tapOn:
+          id: ${output.home.homePopupCloseButton}
+          optional: true
+      - extendedWaitUntil:
+          notVisible:
+            id: ${output.home.homePopupModal}
+          timeout: 10000
+
+# 8. Validação mandatória do retorno à Home autenticada pelos seletores comprovados
+- extendedWaitUntil:
+    visible:
+      id: ${output.home.homeHeaderContainer}
+    timeout: 15000
+
+- extendedWaitUntil:
+    visible:
+      id: ${output.home.authenticatedIndicator}
+    timeout: 10000
+
+- assertVisible:
+    id: ${output.home.homeHeaderContainer}
+
+- assertVisible:
+    id: ${output.home.authenticatedIndicator}

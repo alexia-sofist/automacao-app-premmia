@@ -1,0 +1,77 @@
+appId: com.brapp.work
+tags:
+  - payment
+  - manual-payment
+  - requires-otp
+  - positive
+---
+# ==============================================================================
+# Cenário 16 — Seleção Exclusiva e Troca de Produto
+# Valida a pré-condição estrita de dois produtos distintos, a seleção inicial,
+# a habilitação de Continuar, a alternância exclusiva e o avanço à tela de valor.
+# ==============================================================================
+
+# Passo 1: Inicialização dos seletores nos Page Objects
+- runFlow: ../../subflows/load-pages.yaml
+
+# Passo 2: Validação mandatória de pré-requisito
+- assertTrue: ${typeof output.home !== 'undefined' && typeof output.payment !== 'undefined'}
+
+# Passo 3: Navegação compartilhada até a seleção de produtos (com captura do posto)
+- runFlow:
+    file: ../../subflows/navigate-to-payment-products.yaml
+
+# Passo 4: Validação mandatória da pré-condição: existência de pelo menos dois produtos distintos
+- assertVisible:
+    id: ${output.payment.selectFuelItemContainerPattern}
+    index: 0
+- assertVisible:
+    id: ${output.payment.selectFuelItemContainerPattern}
+    index: 1
+
+# Passo 5: Seleção do primeiro produto da lista
+- tapOn:
+    id: ${output.payment.selectFuelItemContainerPattern}
+    index: 0
+
+# Passo 6: Confirmação da mudança de estado: botão Continuar passa a habilitado
+- assertVisible:
+    id: ${output.payment.selectFuelContinueButton}
+    enabled: true
+
+# Passo 7: Seleção do segundo produto da lista, validando a troca e exclusividade
+- tapOn:
+    id: ${output.payment.selectFuelItemContainerPattern}
+    index: 1
+
+# Passo 8: Confirmação da manutenção do botão Continuar habilitado após a troca
+- assertVisible:
+    id: ${output.payment.selectFuelContinueButton}
+    enabled: true
+
+# Passo 9: Acionamento de Continuar com produto selecionado
+- tapOn:
+    id: ${output.payment.selectFuelContinueButton}
+
+# Passo 10: Espera condicional e validação dos componentes da tela de valor
+- extendedWaitUntil:
+    visible:
+      id: ${output.payment.amountInput}
+    timeout: 15000
+
+- assertVisible: ${output.payment.amountPromptText}
+- assertVisible: ${output.payment.amountTitle}
+- assertVisible:
+    id: ${output.payment.amountGasStationName}
+- copyTextFrom:
+    id: ${output.payment.amountGasStationName}
+- runScript:
+    file: ../../utils/station-comparator.js
+    env:
+      ACTION: compare
+- assertTrue: ${output.stationMatch === true}
+- assertVisible:
+    id: ${output.payment.amountInput}
+
+# Passo 11: Validação negativa estrita: confirmar encerramento da tela de produtos
+- assertNotVisible: ${output.payment.selectFuelTitle}

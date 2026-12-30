@@ -1,0 +1,265 @@
+appId: com.brapp.work
+tags:
+  - payment
+  - manual-payment
+  - requires-otp
+  - positive
+  - transactional
+---
+# ==============================================================================
+# Cenário 36 — Pagamento Manual Adaptativo com Saldo Premmia e Cartão de Teste
+# Valida a jornada completa de pagamento manual adaptando-se dinamicamente ao
+# Saldo Premmia disponível e ao valor configurado em TEST_PAYMENT_AMOUNT_CENTS:
+#
+# Quatro condições funcionais tratadas estritamente em centavos inteiros:
+# 1. 'zero': Saldo zerado -> compra 100% no cartão de teste, saldo remanescente R$ 0,00.
+# 2. 'partial': Saldo inferior -> saldo disponível utilizado + diferença no cartão, remanescente R$ 0,00.
+# 3. 'exact': Saldo igual -> compra 100% no saldo, cartão R$ 0,00 desabilitado, remanescente R$ 0,00.
+# 4. 'surplus': Saldo superior -> compra 100% no saldo, cartão R$ 0,00 desabilitado, remanescente = saldo - compra.
+#
+# - Validação prévia dos parâmetros obrigatórios e formato estrito do cartão
+# - Validação estrita do piso operacional (R$ 0,50) e teto pré-Pix (R$ 3.000,00)
+# - Navegação compartilhada até a tela de valor (selecionando dinamicamente produto)
+# - Inserção de valor configurado via digitação manual (cenário 19) e blur
+# - Validação do resumo no Checkout
+# - Leitura dinâmica e validação de formato "Total disponível: R$ XX,XX"
+# - Classificação determinística da condição e conferência contra TEST_PAYMENT_EXPECTED_BALANCE_MODE (se informado)
+# - Execução do subflow correspondente à condição identificada
+# - Revalidação financeira e de autorização imediatamente antes de Pagar
+# - Acionamento único de Pagar sem retry (retryTapIfNoChange: false)
+# - Validação do comprovante Pronto! específico da condição executada
+# - Validação posterior do saldo remanescente via navegação ao Checkout e cancelamento aprovado
+# ==============================================================================
+
+# Passo 1: Inicialização dos seletores nos Page Objects
+- runFlow: ../../subflows/load-pages.yaml
+
+# Passo 2: Verificação mandatória da autorização transacional e formato do cartão
+- assertTrue: ${typeof ALLOW_TEST_PAYMENT === 'string' && ALLOW_TEST_PAYMENT === 'true'}
+- assertTrue: ${typeof TEST_PAYMENT_CARD_REF === 'string' && output.payment.validateCardReferenceFormat(TEST_PAYMENT_CARD_REF)}
+
+# Passo 3: Validação estrita de TEST_PAYMENT_AMOUNT_CENTS (sem valor padrão, 50 <= cents <= 300000)
+- assertTrue: ${typeof TEST_PAYMENT_AMOUNT_CENTS !== 'undefined' && String(TEST_PAYMENT_AMOUNT_CENTS).trim().length > 0}
+- evalScript: ${output.purchaseCents = parseInt(String(TEST_PAYMENT_AMOUNT_CENTS).trim(), 10)}
+- assertTrue: ${output.payment.validatePaymentAmountCents(output.purchaseCents)}
+- evalScript: ${output.purchaseInputText = String(output.purchaseCents)}
+- evalScript: ${output.expectedPurchasePattern = output.payment.formatCentsToPattern(output.purchaseCents)}
+
+# Passo 4: Navegação compartilhada até a tela de valor
+- runFlow:
+    file: ../../subflows/navigate-to-payment-value.yaml
+    env:
+      RESUME_AT_PRODUCTS: 'false'
+
+# Passo 5: Inserção manual do valor configurado da compra (mecanismo comprovado do Cenário 19)
+- tapOn:
+    id: ${output.payment.amountInput}
+
+- inputText: ${output.purchaseInputText}
+
+- tapOn:
+    id: ${output.payment.amountGasStationName}
+
+- assertVisible:
+    id: ${output.payment.amountInput}
+    text: ${output.expectedPurchasePattern}
+
+- assertVisible:
+    id: ${output.payment.amountContinueButton}
+    enabled: true
+
+- tapOn:
+    id: ${output.payment.amountContinueButton}
+
+# Passo 6: Validação do resumo inicial da compra no Checkout
+- runFlow:
+    file: ../../subflows/validate-manual-checkout-summary.yaml
+    env:
+      EXPECTED_AMOUNT_PATTERN: ${output.expectedPurchasePattern}
+
+# Passo 7: Captura dinâmica do saldo disponível e validação do formato "Total disponível: R$ XX,XX"
+- copyTextFrom:
+    id: ${output.payment.checkoutPaymentMethodDescriptionText}
+
+- assertTrue: ${output.payment.validateAvailableBalanceDescription(String(maestro.copiedText))}
+- evalScript: ${output.balanceCents = output.payment.parsePremmiaAvailableBalanceToCents(String(maestro.copiedText))}
+- assertTrue: ${typeof output.balanceCents === 'number' && !isNaN(output.balanceCents) && output.balanceCents >= 0}
+- evalScript: ${output.initialBalanceCents = output.balanceCents}
+
+# Passo 8: Classificação adaptativa da condição e cálculo determinístico dos valores
+- evalScript: ${output.calc = output.payment.calculateAdaptiveAmounts(output.balanceCents, output.purchaseCents)}
+- assertTrue: ${output.calc !== null && typeof output.calc.condition === 'string'}
+- evalScript: ${output.condition = output.calc.condition}
+- evalScript: ${output.usedBalanceCents = output.calc.usedBalanceCents}
+- evalScript: ${output.complementaryCents = output.calc.complementaryCents}
+- evalScript: ${output.remainingBalanceCents = output.calc.remainingBalanceCents}
+- evalScript: ${output.expectedUsedBalancePattern = output.payment.formatCentsToPattern(output.usedBalanceCents)}
+- evalScript: ${output.expectedComplementaryPattern = output.payment.formatCentsToPattern(output.complementaryCents)}
+- evalScript: ${output.expectedRemainingBalancePattern = output.payment.formatCentsToPattern(output.remainingBalanceCents)}
+- evalScript: ${output.expectedRemainingDescriptionPattern = output.payment.formatCentsToDescriptionPattern(output.remainingBalanceCents)}
+- evalScript: ${output.cardPattern = output.payment.formatCardPattern(TEST_PAYMENT_CARD_REF)}
+
+# Registro explícito da condição adaptativa percorrida
+- evalScript: "${output.executionBranch = 'adaptive_condition_' + output.condition}"
+- assertTrue: ${output.executionBranch === 'adaptive_condition_' + output.condition}
+
+# Passo 9: Validação opcional da expectativa de condição informada pela responsável
+- runFlow:
+    when:
+      true: ${typeof TEST_PAYMENT_EXPECTED_BALANCE_MODE === 'string' && TEST_PAYMENT_EXPECTED_BALANCE_MODE.trim().length > 0}
+    commands:
+      - assertTrue: ${output.condition === TEST_PAYMENT_EXPECTED_BALANCE_MODE.trim()}
+
+# Passo 10: Execução da seleção e garantia de meios de pagamento conforme a condição
+
+# 10a. Condição 'zero': saldo zero, pagamento integral no cartão de teste
+- runFlow:
+    when:
+      true: ${output.condition === 'zero'}
+    file: ../../subflows/ensure-manual-card-payment-method.yaml
+    env:
+      EXPECTED_AMOUNT_PATTERN: ${output.expectedPurchasePattern}
+      TEST_PAYMENT_CARD_REF: ${TEST_PAYMENT_CARD_REF}
+
+# 10b. Condição 'partial': saldo parcial, abate saldo e paga diferença no cartão de teste
+- runFlow:
+    when:
+      true: ${output.condition === 'partial'}
+    file: ../../subflows/ensure-manual-partial-balance-payment-method.yaml
+    env:
+      PURCHASE_AMOUNT_CENTS: ${output.purchaseCents}
+      TEST_PAYMENT_CARD_REF: ${TEST_PAYMENT_CARD_REF}
+
+# 10c. Condição 'exact': saldo igual à compra, pagamento 100% no saldo
+- runFlow:
+    when:
+      true: ${output.condition === 'exact'}
+    file: ../../subflows/ensure-manual-full-balance-payment-method.yaml
+    env:
+      PURCHASE_AMOUNT_CENTS: ${output.purchaseCents}
+      BALANCE_VALIDATION_MODE: 'exact'
+      TEST_PAYMENT_CARD_REF: ${TEST_PAYMENT_CARD_REF}
+
+# 10d. Condição 'surplus': saldo superior à compra, pagamento 100% no saldo
+- runFlow:
+    when:
+      true: ${output.condition === 'surplus'}
+    file: ../../subflows/ensure-manual-full-balance-payment-method.yaml
+    env:
+      PURCHASE_AMOUNT_CENTS: ${output.purchaseCents}
+      BALANCE_VALIDATION_MODE: 'surplus'
+      TEST_PAYMENT_CARD_REF: ${TEST_PAYMENT_CARD_REF}
+
+# Passo 11: Revalidação estrita das informações financeiras e autorização imediatamente antes de Pagar
+- copyTextFrom:
+    id: ${output.payment.checkoutPaymentMethodDescriptionText}
+
+- evalScript: ${output.recheckBalanceCents = output.payment.parsePremmiaAvailableBalanceToCents(String(maestro.copiedText))}
+- assertTrue: ${typeof output.recheckBalanceCents === 'number' && output.recheckBalanceCents === output.calc.balanceCents && output.recheckBalanceCents === output.initialBalanceCents}
+- assertTrue: ${typeof ALLOW_TEST_PAYMENT === 'string' && ALLOW_TEST_PAYMENT === 'true'}
+- assertTrue: ${typeof TEST_PAYMENT_CARD_REF === 'string' && output.payment.validateCardReferenceFormat(TEST_PAYMENT_CARD_REF)}
+
+# Passo 12: Validação da habilitação do botão Pagar e acionamento único sem repetição
+- assertVisible:
+    id: ${output.payment.checkoutPayButton}
+    enabled: true
+
+- tapOn:
+    id: ${output.payment.checkoutPayButton}
+    retryTapIfNoChange: false
+
+# Passo 13: Validação mandatória de sucesso e do comprovante Pronto! correspondente à condição
+- runFlow:
+    file: ../../subflows/validate-payment-success-and-return-home.yaml
+    env:
+      VALIDATE_ADAPTIVE_RECEIPT_REQUIRED: 'true'
+      VALIDATE_CARD_ONLY_PAYMENT_RECEIPT: "${output.condition === 'zero' ? 'true' : 'false'}"
+      VALIDATE_PARTIAL_PAYMENT_RECEIPT: "${output.condition === 'partial' ? 'true' : 'false'}"
+      VALIDATE_FULL_BALANCE_PAYMENT_RECEIPT: "${output.condition === 'exact' || output.condition === 'surplus' ? 'true' : 'false'}"
+      EXPECTED_PRODUCT_NAME: ${output.expectedProductName}
+      EXPECTED_PURCHASE_AMOUNT_PATTERN: ${output.expectedPurchasePattern}
+      EXPECTED_BALANCE_AMOUNT_PATTERN: ${output.expectedUsedBalancePattern}
+      EXPECTED_CARD_AMOUNT_PATTERN: ${output.expectedComplementaryPattern}
+      EXPECTED_CARD_PATTERN: ${output.cardPattern}
+
+# Passo 14: Validação do saldo remanescente via navegação até o Checkout e cancelamento aprovado
+- runFlow:
+    file: ../../subflows/navigate-to-payment-value.yaml
+    env:
+      RESUME_AT_PRODUCTS: 'false'
+
+- tapOn:
+    id: ${output.payment.amountInput}
+
+- inputText: ${output.purchaseInputText}
+
+- tapOn:
+    id: ${output.payment.amountGasStationName}
+
+- assertVisible:
+    id: ${output.payment.amountInput}
+    text: ${output.expectedPurchasePattern}
+
+- assertVisible:
+    id: ${output.payment.amountContinueButton}
+    enabled: true
+
+- tapOn:
+    id: ${output.payment.amountContinueButton}
+
+- extendedWaitUntil:
+    visible: ${output.payment.checkoutTitle}
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.payment.checkoutOrderSummary}
+
+# Espera condicional pela atualização do saldo monetário com o prefixo "Total disponível:"
+- extendedWaitUntil:
+    visible:
+      id: ${output.payment.checkoutPaymentMethodDescriptionText}
+      text: ${output.expectedRemainingDescriptionPattern}
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.payment.checkoutPaymentMethodDescriptionText}
+    text: ${output.expectedRemainingDescriptionPattern}
+
+- copyTextFrom:
+    id: ${output.payment.checkoutPaymentMethodDescriptionText}
+
+- evalScript: ${output.postBalanceCents = output.payment.parsePremmiaAvailableBalanceToCents(String(maestro.copiedText))}
+- assertTrue: ${output.postBalanceCents === output.remainingBalanceCents}
+
+# Passo 15: Cancelamento aprovado do checkout de conferência e retorno final à Home autenticada
+- assertVisible:
+    id: ${output.payment.checkoutHeaderCancelButton}
+
+- tapOn:
+    id: ${output.payment.checkoutHeaderCancelButton}
+
+- extendedWaitUntil:
+    visible: ${output.payment.checkoutCancelConfirmationTitle}
+    timeout: 15000
+
+- tapOn: ${output.payment.checkoutCancelConfirmationPositiveButton}
+
+- extendedWaitUntil:
+    notVisible: ${output.payment.checkoutCancelConfirmationTitle}
+    timeout: 15000
+
+- extendedWaitUntil:
+    visible:
+      id: ${output.home.homeHeaderContainer}
+    timeout: 20000
+
+- extendedWaitUntil:
+    visible:
+      id: ${output.home.authenticatedIndicator}
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.home.homeHeaderContainer}
+
+- assertVisible:
+    id: ${output.home.authenticatedIndicator}

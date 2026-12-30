@@ -1,0 +1,103 @@
+appId: com.brapp.work
+---
+# ==============================================================================
+# Subflow: Configuração de Geolocalização via Dev Menu (GPS)
+# Permite configurar a localização GPS específica para cenários de teste através
+# do Dev Menu no Perfil, suportando limpeza de fake GPS ou seleção de posto.
+# Variáveis de ambiente esperadas:
+#   - GPS_ACTION: 'CLEAR' para limpar localização fake, ou 'SELECT' para selecionar posto
+#   - GPS_LOCATION_NAME: regex ou nome do posto a selecionar (quando GPS_ACTION === 'SELECT')
+# ==============================================================================
+
+# Passo 1: Inicialização dos seletores nos Page Objects caso ainda não carregados
+- runFlow:
+    when:
+      true: ${typeof output === 'undefined' || typeof output.home === 'undefined' || typeof output.profile === 'undefined'}
+    file: load-pages.yaml
+
+# Passo 2: Acesso ao Perfil via avatar do cabeçalho da Home autenticada
+- extendedWaitUntil:
+    visible:
+      id: ${output.home.authenticatedIndicator}
+    timeout: 15000
+
+- tapOn:
+    id: ${output.home.profileHeaderAvatarButton}
+
+# Passo 3: Localização e acionamento da opção Dev Menu no Perfil
+- scrollUntilVisible:
+    element:
+      id: ${output.profile.devMenuButton}
+    direction: DOWN
+    timeout: 15000
+
+- tapOn:
+    id: ${output.profile.devMenuButton}
+
+# Passo 4: Acesso à funcionalidade de GPS no Dev Menu
+- extendedWaitUntil:
+    visible: "GPS"
+    timeout: 10000
+
+- tapOn: "GPS"
+
+# Passo 5A: Ação de limpeza de localização fake (quando GPS_ACTION === 'CLEAR')
+- runFlow:
+    when:
+      true: ${typeof GPS_ACTION !== 'undefined' && GPS_ACTION === 'CLEAR'}
+    commands:
+      - extendedWaitUntil:
+          visible: ".*Limpar localização fake.*"
+          timeout: 10000
+      - tapOn: ".*Limpar localização fake.*"
+      - runFlow:
+          when:
+            visible: ".*Limpar localização fake.*"
+          commands:
+            - back
+
+# Passo 5B: Ação de seleção de localização favorita (quando GPS_ACTION === 'SELECT')
+- runFlow:
+    when:
+      true: ${typeof GPS_ACTION !== 'undefined' && GPS_ACTION === 'SELECT' && typeof GPS_LOCATION_NAME !== 'undefined' && GPS_LOCATION_NAME !== ''}
+    commands:
+      - extendedWaitUntil:
+          visible: ".*Localizações favoritas.*"
+          timeout: 10000
+      - scrollUntilVisible:
+          element: ${GPS_LOCATION_NAME}
+          direction: DOWN
+          timeout: 10000
+      - tapOn: ${GPS_LOCATION_NAME}
+
+# Passo 6: Fechamento do GPS e retorno ao Dev Menu / Perfil
+- back
+
+# Passo 7: Fechamento do Dev Menu / Perfil e retorno à Home
+- back
+
+# Passo 8: Fechamento do popup promocional caso seja apresentado no retorno à Home
+- runFlow:
+    when:
+      visible:
+        id: ${output.home.homePopupCloseButton}
+    commands:
+      - tapOn:
+          id: ${output.home.homePopupCloseButton}
+          optional: true
+      - extendedWaitUntil:
+          notVisible:
+            id: ${output.home.homePopupModal}
+          timeout: 10000
+
+# Passo 9: Validação obrigatória da Home autenticada restabelecida
+- extendedWaitUntil:
+    visible:
+      id: ${output.home.homeHeaderContainer}
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.home.homeHeaderContainer}
+
+- assertVisible:
+    id: ${output.home.authenticatedIndicator}

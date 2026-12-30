@@ -1,0 +1,74 @@
+appId: com.brapp.work
+tags:
+  - exchange
+  - points
+  - requires-otp
+  - positive
+---
+# ==============================================================================
+# Cenário 38 — Consistência da Pontuação entre Home e Trocar Pontos
+# - Captura dinamicamente o saldo de pontos na Home autenticada.
+# - Normaliza a pontuação capturada via parsePoints() sem truncamento.
+# - Navega para a tela Trocar Pontos via subflow compartilhado.
+# - Captura o saldo em Trocar Pontos por seletor independente comprovado (pointsCard).
+# - Compara numericamente os dois saldos independentes sem circularidade.
+# - Valida a apresentação do informativo de pontos a expirar ('Expirando esse mês').
+# - Retorna à Home autenticada restabelecendo o estado inicial.
+# ==============================================================================
+
+# Passo 1: Inicialização dos seletores nos Page Objects
+- runFlow: ../../subflows/load-pages.yaml
+
+# Passo 2: Validação mandatória de pré-requisito dos Page Objects carregados
+- assertTrue: ${typeof output.home !== 'undefined' && typeof output.exchange !== 'undefined'}
+
+# Passo 3: Confirmação mandatória de permanência na Home autenticada
+- extendedWaitUntil:
+    visible:
+      id: ${output.home.authenticatedIndicator}
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.home.authenticatedIndicator}
+
+# Passo 4: Captura dinâmica do saldo de pontos apresentado na Home
+- assertVisible:
+    id: ${output.home.homePointsValueText}
+
+- copyTextFrom:
+    id: ${output.home.homePointsValueText}
+
+- evalScript: ${output.homePointsRaw = String(maestro.copiedText)}
+- evalScript: ${output.homePoints = output.exchange.parsePoints(output.homePointsRaw)}
+- assertTrue: ${typeof output.homePoints === 'number' && !isNaN(output.homePoints) && output.homePoints >= 0}
+
+# Passo 5: Navegação compartilhada da Home até a tela Trocar Pontos
+- runFlow:
+    file: ../../subflows/navigate-to-exchange.yaml
+
+# Passo 6: Captura do saldo em Trocar Pontos via seletor independente do card
+# Utiliza o ID comprovado loyalty-main-screen-my-points-card sem depender do valor esperado como seletor
+- extendedWaitUntil:
+    visible:
+      id: ${output.exchange.pointsCard}
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.exchange.pointsCard}
+
+- copyTextFrom:
+    id: ${output.exchange.pointsCard}
+
+- evalScript: ${output.exchangePointsRaw = String(maestro.copiedText)}
+- evalScript: ${output.exchangePoints = output.exchange.parsePoints(output.exchangePointsRaw)}
+- assertTrue: ${typeof output.exchangePoints === 'number' && !isNaN(output.exchangePoints) && output.exchangePoints >= 0}
+
+# Passo 7: Comparação numérica estrita entre o saldo da Home e de Trocar Pontos
+- assertTrue: ${output.exchange.comparePoints(output.homePoints, output.exchangePoints)}
+
+# Passo 8: Validação mandatória da presença do informativo de pontos a expirar
+- assertVisible: ${output.exchange.pointsToExpireNotice}
+
+# Passo 9: Retorno compartilhado para a Home autenticada restabelecendo o estado inicial
+- runFlow:
+    file: ../../subflows/return-to-home-from-exchange.yaml

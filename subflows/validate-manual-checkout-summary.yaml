@@ -1,0 +1,43 @@
+appId: com.brapp.work
+---
+# ==============================================================================
+# Subflow: Validação do Resumo de Compra no Checkout (Jornada Manual)
+# Valida título "Finalizar pagamento", seção "Sua compra", container do resumo,
+# correspondência do produto selecionado e correspondência do valor informado.
+# Parâmetro obrigatório via env: EXPECTED_AMOUNT_PATTERN
+# ==============================================================================
+
+# Inicialização dos seletores nos Page Objects caso ainda não carregados
+- runFlow:
+    when:
+      true: ${typeof output === 'undefined' || typeof output.payment === 'undefined'}
+    file: load-pages.yaml
+
+# Espera condicional pelo carregamento do container de resumo do pedido
+- extendedWaitUntil:
+    visible:
+      id: ${output.payment.checkoutOrderSummary}
+    timeout: 15000
+
+# Validação do título da tela e da seção de resumo da compra
+- assertVisible: ${output.payment.checkoutTitle}
+
+- assertVisible:
+    id: ${output.payment.checkoutOrderSummary}
+
+- assertVisible: ${output.payment.checkoutOrderSummaryTitle}
+
+# Validação dinâmica da correspondência do produto selecionado
+- assertTrue: ${typeof output.expectedProductName === 'string' && output.expectedProductName.trim().length > 0}
+
+- copyTextFrom:
+    id: ${output.payment.checkoutOrderItemTitle}
+
+- assertTrue: ${String(maestro.copiedText).trim() === output.expectedProductName.trim()}
+
+# Validação da correspondência do valor esperado no item da compra
+- assertTrue: ${typeof EXPECTED_AMOUNT_PATTERN === 'string' && EXPECTED_AMOUNT_PATTERN.trim().length > 0}
+
+- assertVisible:
+    id: ${output.payment.checkoutOrderItemValue}
+    text: ${EXPECTED_AMOUNT_PATTERN}

@@ -1,0 +1,174 @@
+appId: com.brapp.work
+---
+# ==============================================================================
+# Subflow: Garantia e Seleção de Saldo Premmia Parcial e Cartão de Teste no Checkout
+# - Captura dinamicamente o Saldo Premmia disponível e converte em centavos inteiros.
+# - Valida estritamente a pré-condição de saldo parcial (positivo e inferior à compra).
+# - Se a pré-condição não for atendida, aborta imediatamente antes de qualquer pagamento.
+# - Ativa o Saldo Premmia via voucher-switch garantindo o abatimento correto.
+# - Garante a seleção do cartão de teste autorizado (TEST_PAYMENT_CARD_REF) com unicidade.
+# - Se o cartão for alterado, revalida o resumo e o estado do saldo Premmia.
+# - Associa estritamente cada meio de pagamento ao seu respectivo valor via containsDescendants:
+#   * Saldo Premmia -> valor do saldo utilizado
+#   * Cartão de teste -> valor restante
+#   * Resumo da compra -> valor original do item
+#   * Total no rodapé -> valor restante atribuído ao cartão
+# - Valida a habilitação do botão Pagar.
+# ==============================================================================
+
+# Inicialização dos seletores nos Page Objects caso ainda não carregados
+- runFlow:
+    when:
+      true: ${typeof output === 'undefined' || typeof output.payment === 'undefined'}
+    file: load-pages.yaml
+
+# 1. Validação estrita de pré-requisitos e referências
+- assertTrue: ${typeof TEST_PAYMENT_CARD_REF === 'string' && output.payment.validateCardReferenceFormat(TEST_PAYMENT_CARD_REF)}
+- assertTrue: ${typeof PURCHASE_AMOUNT_CENTS !== 'undefined' && parseInt(PURCHASE_AMOUNT_CENTS, 10) > 0}
+
+# 2. Espera condicional pelo carregamento da tela de Checkout
+- extendedWaitUntil:
+    visible: ${output.payment.checkoutTitle}
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.payment.checkoutOrderSummary}
+
+# 3. Captura dinâmica do saldo disponível e validação estrita de saldo parcial
+- copyTextFrom:
+    id: ${output.payment.checkoutPaymentMethodDescriptionText}
+
+- evalScript: ${output.balanceCents = output.payment.parseCurrencyToCents(String(maestro.copiedText))}
+- evalScript: ${output.purchaseCents = parseInt(PURCHASE_AMOUNT_CENTS, 10)}
+- evalScript: ${output.isPartialBalanceValid = output.payment.validatePartialBalance(output.balanceCents, output.purchaseCents)}
+
+# Aborta imediatamente caso o saldo não seja positivo ou não seja estritamente inferior ao valor da compra
+- assertTrue: ${output.isPartialBalanceValid === true}
+
+# 4. Cálculo dinâmico dos valores em centavos inteiros e geração dos padrões regex
+- evalScript: ${output.remainingCardCents = output.purchaseCents - output.balanceCents}
+- evalScript: ${output.expectedPurchasePattern = output.payment.formatCentsToPattern(output.purchaseCents)}
+- evalScript: ${output.expectedBalancePattern = output.payment.formatCentsToPattern(output.balanceCents)}
+- evalScript: ${output.expectedRemainingCardPattern = output.payment.formatCentsToPattern(output.remainingCardCents)}
+- evalScript: ${output.cardPattern = output.payment.formatCardPattern(TEST_PAYMENT_CARD_REF)}
+
+# 5. Garantia da utilização do Saldo Premmia (acionamento do voucher-switch caso inativo)
+- runFlow:
+    when:
+      visible:
+        id: ${output.payment.checkoutPaymentMethodItem}
+        containsDescendants:
+          - text: ${output.payment.checkoutPremmiaBalanceLabel}
+          - text: '^R\$\s*0,00$'
+    commands:
+      - tapOn:
+          id: ${output.payment.checkoutVoucherSwitch}
+
+# Validação imediata de que o saldo Premmia foi aplicado
+- assertVisible:
+    id: ${output.payment.checkoutPaymentMethodItem}
+    containsDescendants:
+      - text: ${output.payment.checkoutPremmiaBalanceLabel}
+      - text: ${output.expectedBalancePattern}
+
+# 6. Se o cartão autorizado NÃO estiver visível no Checkout, altera o meio de pagamento
+- runFlow:
+    when:
+      notVisible: ${output.cardPattern}
+    commands:
+      # Acessa a tela de seleção de meios de pagamento via botão Alterar
+      - assertVisible:
+          id: ${output.payment.checkoutPaymentMethodChangeButton}
+
+      - tapOn:
+          id: ${output.payment.checkoutPaymentMethodChangeButton}
+
+      # Aguarda a tela de Meios de Pagamento
+      - extendedWaitUntil:
+          visible: ${output.payment.paymentMethodsTitle}
+          timeout: 15000
+
+      - assertVisible: ${output.payment.paymentMethodsSubtitle}
+
+      # Comprova a unicidade do cartão autorizado entre os elementos exibidos
+      - assertVisible:
+          text: ${output.cardPattern}
+          index: 0
+
+      - assertNotVisible:
+          text: ${output.cardPattern}
+          index: 1
+
+      # Seleciona o cartão de teste autorizado com base na referência unívoca
+      - tapOn:
+          text: ${output.cardPattern}
+
+      # Confirma a seleção no botão Continuar
+      - assertVisible:
+          id: ${output.payment.paymentMethodsContinueButton}
+          enabled: true
+
+      - tapOn:
+          id: ${output.payment.paymentMethodsContinueButton}
+
+      # Aguarda o retorno à tela de Finalizar Pagamento
+      - extendedWaitUntil:
+          visible: ${output.payment.checkoutTitle}
+          timeout: 15000
+
+      # Revalida o resumo da compra após alteração do meio de pagamento
+      - runFlow:
+          file: validate-manual-checkout-summary.yaml
+          env:
+            EXPECTED_AMOUNT_PATTERN: ${output.expectedPurchasePattern}
+
+      # Revalida e garante que o Saldo Premmia permaneça ativado após troca de cartão
+      - runFlow:
+          when:
+            visible:
+              id: ${output.payment.checkoutPaymentMethodItem}
+              containsDescendants:
+                - text: ${output.payment.checkoutPremmiaBalanceLabel}
+                - text: '^R\$\s*0,00$'
+          commands:
+            - tapOn:
+                id: ${output.payment.checkoutVoucherSwitch}
+
+# 7. Revalidação mandatória da identificação e unicidade do cartão no Checkout
+- assertVisible:
+    text: ${output.cardPattern}
+    index: 0
+
+- assertNotVisible:
+    text: ${output.cardPattern}
+    index: 1
+
+# 8. Validação financeira explícita associando cada meio de pagamento ao seu respectivo valor:
+# a) Valor abatido pelo Saldo Premmia (comprovado no container do meio de pagamento)
+- assertVisible:
+    id: ${output.payment.checkoutPaymentMethodItem}
+    containsDescendants:
+      - text: ${output.payment.checkoutPremmiaBalanceLabel}
+      - text: ${output.expectedBalancePattern}
+
+# b) Valor restante atribuído ao cartão de crédito autorizado
+- assertVisible:
+    id: ${output.payment.checkoutPaymentMethodItem}
+    containsDescendants:
+      - text: ${output.cardPattern}
+      - text: ${output.expectedRemainingCardPattern}
+
+# c) Valor original da compra no resumo do pedido
+- assertVisible:
+    id: ${output.payment.checkoutOrderItemValue}
+    text: ${output.expectedPurchasePattern}
+
+# d) Valor restante a pagar exibido no total do rodapé
+- assertVisible:
+    id: ${output.payment.checkoutTotalText}
+    text: ${output.expectedRemainingCardPattern}
+
+# 9. Validação mandatória de habilitação do botão Pagar
+- assertVisible:
+    id: ${output.payment.checkoutPayButton}
+    enabled: true

@@ -1,0 +1,80 @@
+appId: com.brapp.work
+tags:
+  - payment
+  - manual-payment
+  - requires-otp
+  - positive
+---
+# ==============================================================================
+# Cenário 34 — Desistência do Cancelamento no Checkout (Finalizar Pagamento)
+# Valida o acionamento do botão Cancelar na tela de Checkout, a exibição do modal
+# de confirmação, a recusa do cancelamento via opção 'Não' e a permanência consistente
+# no Checkout com preservação do produto dinâmico e do valor preenchido (R$ 50,00).
+# ==============================================================================
+
+# Passo 1: Inicialização dos seletores nos Page Objects
+- runFlow: ../../subflows/load-pages.yaml
+
+# Passo 2: Validação de pré-requisito
+- assertTrue: ${typeof output.home !== 'undefined' && typeof output.payment !== 'undefined'}
+
+# Passo 3: Navegação compartilhada até a tela de valor
+- runFlow:
+    file: ../../subflows/navigate-to-payment-value.yaml
+    env:
+      RESUME_AT_PRODUCTS: 'false'
+
+# Passo 4: Seleção de valor válido via atalho e avanço para a tela de finalização de pagamento (Checkout)
+- tapOn:
+    id: ${output.payment.shortcutButton50}
+
+- tapOn:
+    id: ${output.payment.amountContinueButton}
+
+# Passo 5: Validação do resumo de compra no Checkout antes do cancelamento
+- runFlow:
+    file: ../../subflows/validate-manual-checkout-summary.yaml
+    env:
+      EXPECTED_AMOUNT_PATTERN: '^R\$\s*50,00$'
+
+# Passo 6: Validação e acionamento do botão Cancelar no cabeçalho do Checkout
+- assertVisible:
+    id: ${output.payment.checkoutHeaderCancelButton}
+
+- tapOn:
+    id: ${output.payment.checkoutHeaderCancelButton}
+
+# Passo 7: Espera condicional e validação dos componentes do modal de confirmação de cancelamento
+- extendedWaitUntil:
+    visible: ${output.payment.checkoutCancelConfirmationTitle}
+    timeout: 15000
+
+- assertVisible: ${output.payment.checkoutCancelConfirmationTitle}
+
+- assertVisible: ${output.payment.checkoutCancelConfirmationNegativeButton}
+
+- assertVisible: ${output.payment.checkoutCancelConfirmationPositiveButton}
+
+# Passo 8: Acionamento exclusivo da opção 'Não' para desistência do cancelamento
+- tapOn: ${output.payment.checkoutCancelConfirmationNegativeButton}
+
+# Passo 9: Espera condicional pelo fechamento do modal de confirmação
+- extendedWaitUntil:
+    notVisible: ${output.payment.checkoutCancelConfirmationTitle}
+    timeout: 15000
+
+# Passo 10: Revalidação do resumo de compra no Checkout (produto dinâmico e valor R$ 50,00)
+- runFlow:
+    file: ../../subflows/validate-manual-checkout-summary.yaml
+    env:
+      EXPECTED_AMOUNT_PATTERN: '^R\$\s*50,00$'
+
+# Passo 11: Validação dos controles de cabeçalho no Checkout
+- assertVisible:
+    id: ${output.payment.checkoutHeaderBackButton}
+
+- assertVisible:
+    id: ${output.payment.checkoutHeaderCancelButton}
+
+# Passo 12: Validação negativa estrita: confirmar ausência residual do modal de cancelamento
+- assertNotVisible: ${output.payment.checkoutCancelConfirmationTitle}

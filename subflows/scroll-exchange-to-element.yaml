@@ -1,0 +1,108 @@
+appId: com.brapp.work
+---
+# ==============================================================================
+# Subflow: Scroll vertical direcionado na jornada Trocar Pontos
+# Executa busca incremental por swipe com verificação prévia e posterior de
+# visibilidade, respeitando o limite obrigatório de até 12 tentativas.
+#
+# Parâmetros via env:
+#   - TARGET_ID: ID do elemento de destino (quando busca por ID)
+#   - TARGET_TEXT: Texto ou regex do elemento de destino (quando busca por texto)
+#   - DIRECTION: 'DOWN' (padrão) para rolar a tela para baixo, ou 'UP' para rolar para o topo
+# ==============================================================================
+
+# Passo 1: Inicialização preventiva dos Page Objects caso ainda não carregados
+- runFlow:
+    when:
+      true: ${typeof output === 'undefined' || typeof output.exchange === 'undefined'}
+    file: load-pages.yaml
+
+# Passo 2: Validação mandatória de fornecimento de ao menos um seletor de destino
+- assertTrue: ${Boolean((typeof TARGET_ID !== 'undefined' && TARGET_ID !== null && TARGET_ID !== '') || (typeof TARGET_TEXT !== 'undefined' && TARGET_TEXT !== null && TARGET_TEXT !== ''))}
+
+# Passo 3: Busca direcionada por ID (quando TARGET_ID estiver definido)
+- runFlow:
+    when:
+      true: ${typeof TARGET_ID !== 'undefined' && TARGET_ID !== null && TARGET_ID !== ''}
+    commands:
+      # Movimento descendente pela página (DOWN)
+      - runFlow:
+          when:
+            true: ${typeof DIRECTION === 'undefined' || DIRECTION === null || DIRECTION === 'DOWN' || DIRECTION === 'down'}
+          commands:
+            - repeat:
+                times: 12
+                commands:
+                  - runFlow:
+                      when:
+                        notVisible:
+                          id: ${TARGET_ID}
+                      commands:
+                        - swipe:
+                            start: 50%, 77%
+                            end: 50%, 22%
+                            duration: 600
+
+      # Movimento ascendente para retorno ao topo (UP)
+      - runFlow:
+          when:
+            true: ${typeof DIRECTION !== 'undefined' && (DIRECTION === 'UP' || DIRECTION === 'up')}
+          commands:
+            - repeat:
+                times: 12
+                commands:
+                  - runFlow:
+                      when:
+                        notVisible:
+                          id: ${TARGET_ID}
+                      commands:
+                        - swipe:
+                            start: 50%, 22%
+                            end: 50%, 77%
+                            duration: 600
+
+      # Asserção mandatória final do elemento por ID
+      - assertVisible:
+          id: ${TARGET_ID}
+
+# Passo 4: Busca direcionada por Texto (quando TARGET_TEXT estiver definido e TARGET_ID não)
+- runFlow:
+    when:
+      true: ${(typeof TARGET_ID === 'undefined' || TARGET_ID === null || TARGET_ID === '') && typeof TARGET_TEXT !== 'undefined' && TARGET_TEXT !== null && TARGET_TEXT !== ''}
+    commands:
+      # Movimento descendente pela página (DOWN)
+      - runFlow:
+          when:
+            true: ${typeof DIRECTION === 'undefined' || DIRECTION === null || DIRECTION === 'DOWN' || DIRECTION === 'down'}
+          commands:
+            - repeat:
+                times: 12
+                commands:
+                  - runFlow:
+                      when:
+                        notVisible: ${TARGET_TEXT}
+                      commands:
+                        - swipe:
+                            start: 50%, 77%
+                            end: 50%, 22%
+                            duration: 600
+
+      # Movimento ascendente para retorno ao topo (UP)
+      - runFlow:
+          when:
+            true: ${typeof DIRECTION !== 'undefined' && (DIRECTION === 'UP' || DIRECTION === 'up')}
+          commands:
+            - repeat:
+                times: 12
+                commands:
+                  - runFlow:
+                      when:
+                        notVisible: ${TARGET_TEXT}
+                      commands:
+                        - swipe:
+                            start: 50%, 22%
+                            end: 50%, 77%
+                            duration: 600
+
+      # Asserção mandatória final do elemento por Texto
+      - assertVisible: ${TARGET_TEXT}

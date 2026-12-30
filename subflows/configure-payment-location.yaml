@@ -1,0 +1,91 @@
+appId: com.brapp.work
+---
+# Configuração e reutilização da localização da jornada manual.
+
+- runFlow:
+    when:
+      true: ${typeof output === 'undefined' || typeof output.home === 'undefined' || typeof output.payment === 'undefined' || typeof output.profile === 'undefined'}
+    file: load-pages.yaml
+
+- extendedWaitUntil:
+    visible:
+      id: ${output.home.homeHeaderContainer}
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.home.authenticatedIndicator}
+
+- evalScript: "${output.locationReady = false}"
+- evalScript: "${output.stationMatch = false}"
+
+# Reutilizar a localização quando todas as pré-condições forem atendidas.
+- runFlow:
+    when:
+      visible:
+        id: ${output.payment.nearestGasStationContainer}
+    commands:
+      - runFlow:
+          when:
+            visible: ${output.home.singleStationPromptTitle}
+          commands:
+            - runFlow:
+                when:
+                  visible: ${output.payment.manualHomeStationName}
+                commands:
+                  - runFlow:
+                      when:
+                        visible:
+                          id: ${output.home.singleStationPayButton}
+                          enabled: true
+                      commands:
+                        - evalScript: "${output.locationReady = true}"
+
+# Configurar GPS somente quando necessário.
+- runFlow:
+    when:
+      true: ${output.locationReady !== true}
+    file: configure-gps-location.yaml
+    env:
+      GPS_ACTION: SELECT
+      GPS_LOCATION_NAME: '.*Posto S[.]? *Crist[oó]v[aã]o.*'
+
+# Validar obrigatoriamente o estado inicial da jornada manual.
+- extendedWaitUntil:
+    visible:
+      id: ${output.home.homeHeaderContainer}
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.home.authenticatedIndicator}
+
+- extendedWaitUntil:
+    visible: ${output.payment.manualHomeStationName}
+    timeout: 20000
+
+- assertVisible: ${output.home.singleStationPromptTitle}
+
+- assertVisible:
+    id: ${output.payment.nearestGasStationContainer}
+
+- extendedWaitUntil:
+    visible:
+      id: ${output.home.singleStationPayButton}
+      enabled: true
+    timeout: 20000
+
+- assertVisible:
+    id: ${output.home.singleStationPayButton}
+    enabled: true
+
+# Capturar a identificação real do estabelecimento.
+- copyTextFrom:
+    text: ${output.payment.manualHomeStationName}
+
+- runScript:
+    file: ../utils/station-comparator.js
+    env:
+      ACTION: capture
+
+- assertTrue: ${typeof output.expectedStationName === 'string' && output.expectedStationName.length > 0}
+
+- evalScript: "${output.locationReady = true}"

@@ -1,0 +1,30 @@
+appId: com.brapp.work
+---
+# ==============================================================================
+# Subflow: Retorno compartilhado da tela Trocar Pontos para a Home autenticada
+# Aciona a aba 'Início' no menu inferior por ID comprovado (tab-bar-home),
+# aguardando a restauração do estado autenticado e cabeçalho da Home.
+# ==============================================================================
+
+# Passo 1: Inicialização dos seletores nos Page Objects caso ainda não carregados
+- runFlow:
+    when:
+      true: ${typeof output === 'undefined' || typeof output.home === 'undefined' || typeof output.exchange === 'undefined'}
+    file: load-pages.yaml
+
+# Passo 2: Acionamento da aba Início no menu inferior por ID comprovado
+- tapOn:
+    id: ${output.exchange.bottomBarHomeButton}
+    retryTapIfNoChange: false
+
+# Passo 3: Espera condicional nativa pela restauração da Home autenticada
+- extendedWaitUntil:
+    visible:
+      id: ${output.home.authenticatedIndicator}
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.home.authenticatedIndicator}
+
+- assertVisible:
+    id: ${output.home.homeHeaderContainer}

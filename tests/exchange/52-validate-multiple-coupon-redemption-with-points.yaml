@@ -1,0 +1,655 @@
+appId: com.brapp.work
+tags:
+  - exchange
+  - points
+  - redeem
+  - requires-otp
+  - positive
+---
+# ==============================================================================
+# Cenário 52 — Resgate Múltiplo de Cupons com Pontos e Débito na Home
+# - Etapa A: Captura dinâmica do saldo inicial na Home e navegação até Trocar Pontos.
+#            Localização da seção 'Cupons para você' e acionamento do 'Ver tudo'.
+# - Etapa B: Seleção dinâmica do primeiro cupom elegível para resgate múltiplo com pontos
+#            (controle de quantidade, >= 2 disponíveis, apenas pontos, saldo suficiente).
+#            Busca dinâmica com limite de até 5 produtos e falha explícita se inelegível.
+# - Etapa C: Validação de quantidade mínima (1), tentativa de decremento bloqueada,
+#            incremento passo a passo até o limite máximo disponível com recálculo,
+#            tentativa adicional de incremento, validação obrigatória da mensagem
+#            'Quantidade máxima atingida' e fechamento da mensagem.
+# - Etapa D: Decremento e recálculo da pontuação até 2 unidades (ou decremento para 1
+#            e retorno para 2 caso o máximo seja 2), cálculo do saldo previsto.
+# - Etapa E: Validação do modal de confirmação: nome, quantidade (2x), custo, saldo previsto,
+#            validação do botão Confirmar desabilitado, aceite do regulamento e confirmação única.
+# - Etapa F: Validação da tela de sucesso (Pronto!, Resgate confirmado, 2x, total em pontos).
+# - Etapa G: Fechamento da tela de sucesso, retorno à Home, espera pelo recarregamento
+#            do saldo e validação mandatória de débito:
+#            Saldo final = Saldo inicial - Total de pontos consumidos.
+# ==============================================================================
+
+# Passo 1: Inicialização dos seletores nos Page Objects
+- runFlow: ../../subflows/load-pages.yaml
+
+# Passo 2: Validação mandatória de pré-requisito dos Page Objects carregados
+- assertTrue: ${typeof output.home !== 'undefined' && typeof output.exchange !== 'undefined'}
+
+# ==============================================================================
+# ETAPA A — Saldo Inicial na Home e Acesso à Listagem de Cupons
+# ==============================================================================
+
+# Passo 3: Confirmação mandatória de permanência na Home autenticada
+- extendedWaitUntil:
+    visible:
+      id: ${output.home.authenticatedIndicator}
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.home.authenticatedIndicator}
+
+# Passo 4: Captura dinâmica do saldo de pontos inicial na Home (sem clicar no saldo)
+- assertVisible:
+    id: ${output.home.homePointsValueText}
+
+- copyTextFrom:
+    id: ${output.home.homePointsValueText}
+
+- evalScript: ${output.initialBalanceRaw = String(maestro.copiedText)}
+- evalScript: ${output.initialBalance = output.exchange.parsePoints(output.initialBalanceRaw)}
+- assertTrue: ${typeof output.initialBalance === 'number' && !isNaN(output.initialBalance) && output.initialBalance > 0}
+
+# Passo 5: Navegação compartilhada da Home até a tela Trocar Pontos
+- runFlow:
+    file: ../../subflows/navigate-to-exchange.yaml
+
+# Passo 6: Localização da seção 'Cupons para você' através do subflow de rolagem aprovado
+- runFlow:
+    file: ../../subflows/scroll-exchange-to-element.yaml
+    env:
+      TARGET_ID: ${output.exchange.couponsSeeAllButton}
+      DIRECTION: DOWN
+
+- assertVisible:
+    id: ${output.exchange.couponsSeeAllButton}
+
+# Passo 7: Acionamento do botão 'Ver tudo' exclusivo da seção 'Cupons para você'
+- tapOn:
+    id: ${output.exchange.couponsSeeAllButton}
+
+# Passo 8: Validação da chegada à listagem completa de cupons
+- extendedWaitUntil:
+    visible: ${output.exchange.couponsSectionTitle}
+    timeout: 15000
+
+- assertVisible: ${output.exchange.couponsSectionTitle}
+
+# ==============================================================================
+# ETAPA B — Seleção Dinâmica do Cupom Elegível (Busca de até 5 Produtos)
+# ==============================================================================
+
+- evalScript: ${output.isEligible = false}
+- evalScript: ${output.selectedCouponName = ''}
+- evalScript: ${output.unitCost = 0}
+- evalScript: ${output.maxAvailable = 0}
+- evalScript: ${output.totalLimit = 0}
+
+# Avaliação do Candidato 1 (index: 0)
+- runFlow:
+    when:
+      true: ${output.isEligible === false}
+    commands:
+      - tapOn:
+          id: ${output.exchange.couponTagButton}
+          index: 0
+      - extendedWaitUntil:
+          visible:
+            id: ${output.exchange.productDetailsTitle}
+          timeout: 15000
+      - copyTextFrom:
+          id: ${output.exchange.productDetailsTitle}
+      - evalScript: ${output.candidateTitle = String(maestro.copiedText).trim()}
+      - copyTextFrom:
+          id: ${output.exchange.productDetailsPriceText}
+      - evalScript: ${output.candidatePrice = String(maestro.copiedText).trim()}
+      - copyTextFrom:
+          id: ${output.exchange.productDetailsAvailabilityTagText}
+      - evalScript: ${output.candidateAvailability = String(maestro.copiedText).trim()}
+      - evalScript: ${output.hasCounter = true}
+      - runFlow:
+          when:
+            notVisible:
+              id: ${output.exchange.productDetailsCounterContainer}
+          commands:
+            - evalScript: ${output.hasCounter = false}
+      - evalScript: ${output.isEligible = output.hasCounter && output.exchange.isProductEligibleForMultiple(output.candidateAvailability, output.candidatePrice, output.initialBalance)}
+      - runFlow:
+          when:
+            true: ${output.isEligible === true}
+          commands:
+            - evalScript: ${output.selectedCouponName = output.candidateTitle}
+            - evalScript: ${output.unitCost = output.exchange.parsePoints(output.candidatePrice)}
+            - evalScript: ${output.availInfo = output.exchange.parseAvailability(output.candidateAvailability)}
+            - evalScript: ${output.maxAvailable = output.availInfo.available}
+            - evalScript: ${output.totalLimit = output.availInfo.total}
+      - runFlow:
+          when:
+            true: ${output.isEligible === false}
+          commands:
+            - tapOn:
+                id: ${output.exchange.productDetailsBackButton}
+            - extendedWaitUntil:
+                visible: ${output.exchange.couponsSectionTitle}
+                timeout: 10000
+
+# Avaliação do Candidato 2 (index: 1)
+- runFlow:
+    when:
+      true: ${output.isEligible === false}
+    commands:
+      - tapOn:
+          id: ${output.exchange.couponTagButton}
+          index: 1
+      - extendedWaitUntil:
+          visible:
+            id: ${output.exchange.productDetailsTitle}
+          timeout: 15000
+      - copyTextFrom:
+          id: ${output.exchange.productDetailsTitle}
+      - evalScript: ${output.candidateTitle = String(maestro.copiedText).trim()}
+      - copyTextFrom:
+          id: ${output.exchange.productDetailsPriceText}
+      - evalScript: ${output.candidatePrice = String(maestro.copiedText).trim()}
+      - copyTextFrom:
+          id: ${output.exchange.productDetailsAvailabilityTagText}
+      - evalScript: ${output.candidateAvailability = String(maestro.copiedText).trim()}
+      - evalScript: ${output.hasCounter = true}
+      - runFlow:
+          when:
+            notVisible:
+              id: ${output.exchange.productDetailsCounterContainer}
+          commands:
+            - evalScript: ${output.hasCounter = false}
+      - evalScript: ${output.isEligible = output.hasCounter && output.exchange.isProductEligibleForMultiple(output.candidateAvailability, output.candidatePrice, output.initialBalance)}
+      - runFlow:
+          when:
+            true: ${output.isEligible === true}
+          commands:
+            - evalScript: ${output.selectedCouponName = output.candidateTitle}
+            - evalScript: ${output.unitCost = output.exchange.parsePoints(output.candidatePrice)}
+            - evalScript: ${output.availInfo = output.exchange.parseAvailability(output.candidateAvailability)}
+            - evalScript: ${output.maxAvailable = output.availInfo.available}
+            - evalScript: ${output.totalLimit = output.availInfo.total}
+      - runFlow:
+          when:
+            true: ${output.isEligible === false}
+          commands:
+            - tapOn:
+                id: ${output.exchange.productDetailsBackButton}
+            - extendedWaitUntil:
+                visible: ${output.exchange.couponsSectionTitle}
+                timeout: 10000
+
+# Avaliação do Candidato 3 (index: 2)
+- runFlow:
+    when:
+      true: ${output.isEligible === false}
+    commands:
+      - tapOn:
+          id: ${output.exchange.couponTagButton}
+          index: 2
+      - extendedWaitUntil:
+          visible:
+            id: ${output.exchange.productDetailsTitle}
+          timeout: 15000
+      - copyTextFrom:
+          id: ${output.exchange.productDetailsTitle}
+      - evalScript: ${output.candidateTitle = String(maestro.copiedText).trim()}
+      - copyTextFrom:
+          id: ${output.exchange.productDetailsPriceText}
+      - evalScript: ${output.candidatePrice = String(maestro.copiedText).trim()}
+      - copyTextFrom:
+          id: ${output.exchange.productDetailsAvailabilityTagText}
+      - evalScript: ${output.candidateAvailability = String(maestro.copiedText).trim()}
+      - evalScript: ${output.hasCounter = true}
+      - runFlow:
+          when:
+            notVisible:
+              id: ${output.exchange.productDetailsCounterContainer}
+          commands:
+            - evalScript: ${output.hasCounter = false}
+      - evalScript: ${output.isEligible = output.hasCounter && output.exchange.isProductEligibleForMultiple(output.candidateAvailability, output.candidatePrice, output.initialBalance)}
+      - runFlow:
+          when:
+            true: ${output.isEligible === true}
+          commands:
+            - evalScript: ${output.selectedCouponName = output.candidateTitle}
+            - evalScript: ${output.unitCost = output.exchange.parsePoints(output.candidatePrice)}
+            - evalScript: ${output.availInfo = output.exchange.parseAvailability(output.candidateAvailability)}
+            - evalScript: ${output.maxAvailable = output.availInfo.available}
+            - evalScript: ${output.totalLimit = output.availInfo.total}
+      - runFlow:
+          when:
+            true: ${output.isEligible === false}
+          commands:
+            - tapOn:
+                id: ${output.exchange.productDetailsBackButton}
+            - extendedWaitUntil:
+                visible: ${output.exchange.couponsSectionTitle}
+                timeout: 10000
+
+# Avaliação do Candidato 4 (index: 3)
+- runFlow:
+    when:
+      true: ${output.isEligible === false}
+    commands:
+      - tapOn:
+          id: ${output.exchange.couponTagButton}
+          index: 3
+      - extendedWaitUntil:
+          visible:
+            id: ${output.exchange.productDetailsTitle}
+          timeout: 15000
+      - copyTextFrom:
+          id: ${output.exchange.productDetailsTitle}
+      - evalScript: ${output.candidateTitle = String(maestro.copiedText).trim()}
+      - copyTextFrom:
+          id: ${output.exchange.productDetailsPriceText}
+      - evalScript: ${output.candidatePrice = String(maestro.copiedText).trim()}
+      - copyTextFrom:
+          id: ${output.exchange.productDetailsAvailabilityTagText}
+      - evalScript: ${output.candidateAvailability = String(maestro.copiedText).trim()}
+      - evalScript: ${output.hasCounter = true}
+      - runFlow:
+          when:
+            notVisible:
+              id: ${output.exchange.productDetailsCounterContainer}
+          commands:
+            - evalScript: ${output.hasCounter = false}
+      - evalScript: ${output.isEligible = output.hasCounter && output.exchange.isProductEligibleForMultiple(output.candidateAvailability, output.candidatePrice, output.initialBalance)}
+      - runFlow:
+          when:
+            true: ${output.isEligible === true}
+          commands:
+            - evalScript: ${output.selectedCouponName = output.candidateTitle}
+            - evalScript: ${output.unitCost = output.exchange.parsePoints(output.candidatePrice)}
+            - evalScript: ${output.availInfo = output.exchange.parseAvailability(output.candidateAvailability)}
+            - evalScript: ${output.maxAvailable = output.availInfo.available}
+            - evalScript: ${output.totalLimit = output.availInfo.total}
+      - runFlow:
+          when:
+            true: ${output.isEligible === false}
+          commands:
+            - tapOn:
+                id: ${output.exchange.productDetailsBackButton}
+            - extendedWaitUntil:
+                visible: ${output.exchange.couponsSectionTitle}
+                timeout: 10000
+
+# Avaliação do Candidato 5 (index: 4)
+- runFlow:
+    when:
+      true: ${output.isEligible === false}
+    commands:
+      - tapOn:
+          id: ${output.exchange.couponTagButton}
+          index: 4
+      - extendedWaitUntil:
+          visible:
+            id: ${output.exchange.productDetailsTitle}
+          timeout: 15000
+      - copyTextFrom:
+          id: ${output.exchange.productDetailsTitle}
+      - evalScript: ${output.candidateTitle = String(maestro.copiedText).trim()}
+      - copyTextFrom:
+          id: ${output.exchange.productDetailsPriceText}
+      - evalScript: ${output.candidatePrice = String(maestro.copiedText).trim()}
+      - copyTextFrom:
+          id: ${output.exchange.productDetailsAvailabilityTagText}
+      - evalScript: ${output.candidateAvailability = String(maestro.copiedText).trim()}
+      - evalScript: ${output.hasCounter = true}
+      - runFlow:
+          when:
+            notVisible:
+              id: ${output.exchange.productDetailsCounterContainer}
+          commands:
+            - evalScript: ${output.hasCounter = false}
+      - evalScript: ${output.isEligible = output.hasCounter && output.exchange.isProductEligibleForMultiple(output.candidateAvailability, output.candidatePrice, output.initialBalance)}
+      - runFlow:
+          when:
+            true: ${output.isEligible === true}
+          commands:
+            - evalScript: ${output.selectedCouponName = output.candidateTitle}
+            - evalScript: ${output.unitCost = output.exchange.parsePoints(output.candidatePrice)}
+            - evalScript: ${output.availInfo = output.exchange.parseAvailability(output.candidateAvailability)}
+            - evalScript: ${output.maxAvailable = output.availInfo.available}
+            - evalScript: ${output.totalLimit = output.availInfo.total}
+      - runFlow:
+          when:
+            true: ${output.isEligible === false}
+          commands:
+            - tapOn:
+                id: ${output.exchange.productDetailsBackButton}
+            - extendedWaitUntil:
+                visible: ${output.exchange.couponsSectionTitle}
+                timeout: 10000
+
+# Validação mandatória de precondição: pelo menos um produto elegível deve ter sido selecionado
+- assertTrue: ${output.isEligible === true}
+- assertTrue: ${output.selectedCouponName.length > 0}
+- assertTrue: ${typeof output.unitCost === 'number' && output.unitCost > 0}
+- assertTrue: ${typeof output.maxAvailable === 'number' && output.maxAvailable >= 2 && output.maxAvailable <= 20}
+
+# ==============================================================================
+# ETAPA C — Validação de Quantidade Mínima, Incremento e Limite Máximo
+# ==============================================================================
+
+# Validação da quantidade mínima inicial igual a 1
+- assertVisible:
+    id: ${output.exchange.productDetailsQuantityText}
+    text: ${output.exchange.productDetailsQuantityOne}
+
+# Validação de que o total inicial corresponde ao custo unitário
+- assertVisible:
+    id: ${output.exchange.productDetailsTotalContainer}
+
+- copyTextFrom:
+    text: ${output.exchange.productDetailsTotalValueText}
+    below: ${output.exchange.productDetailsTotalLabel}
+
+- evalScript: ${output.initialTotalCost = output.exchange.parsePoints(String(maestro.copiedText))}
+- assertTrue: ${output.initialTotalCost === output.unitCost}
+
+# Tentativa de decremento no mínimo (não pode permitir valor inferior a 1)
+- tapOn:
+    id: ${output.exchange.productDetailsDecrementButton}
+    optional: true
+
+- assertVisible:
+    id: ${output.exchange.productDetailsQuantityText}
+    text: ${output.exchange.productDetailsQuantityOne}
+
+- copyTextFrom:
+    text: ${output.exchange.productDetailsTotalValueText}
+    below: ${output.exchange.productDetailsTotalLabel}
+
+- evalScript: ${output.afterMinDecrementTotal = output.exchange.parsePoints(String(maestro.copiedText))}
+- assertTrue: ${output.afterMinDecrementTotal === output.unitCost}
+
+# Incremento gradual até atingir a disponibilidade máxima identificada
+- evalScript: ${output.currentQty = 1}
+
+- repeat:
+    times: 20
+    commands:
+      - runFlow:
+          when:
+            true: ${output.currentQty < output.maxAvailable}
+          commands:
+            - tapOn:
+                id: ${output.exchange.productDetailsIncrementButton}
+            - copyTextFrom:
+                id: ${output.exchange.productDetailsQuantityText}
+            - evalScript: ${output.currentQty = parseInt(String(maestro.copiedText).trim(), 10)}
+            - copyTextFrom:
+                text: ${output.exchange.productDetailsTotalValueText}
+                below: ${output.exchange.productDetailsTotalLabel}
+            - evalScript: ${output.stepTotal = output.exchange.parsePoints(String(maestro.copiedText))}
+            - assertTrue: ${output.stepTotal === (output.currentQty * output.unitCost)}
+
+# Confirmação de que a quantidade alcançou exatamente a disponibilidade máxima
+- assertTrue: ${output.currentQty === output.maxAvailable}
+
+# Tentativa adicional de incremento no limite máximo
+- tapOn:
+    id: ${output.exchange.productDetailsIncrementButton}
+
+# Validação obrigatória da mensagem de bloqueio por limite máximo atingido
+- extendedWaitUntil:
+    visible: ${output.exchange.maxQuantityReachedMessage}
+    timeout: 5000
+
+- extendedWaitUntil:
+    notVisible: ${output.exchange.maxQuantityReachedMessage}
+    timeout: 10000
+
+# Confirmação de que a quantidade permaneceu inalterada no limite máximo
+- copyTextFrom:
+    id: ${output.exchange.productDetailsQuantityText}
+
+- evalScript: ${output.postMaxAttemptQty = parseInt(String(maestro.copiedText).trim(), 10)}
+- assertTrue: ${output.postMaxAttemptQty === output.maxAvailable}
+
+# Reconfirmação da quantidade e total
+- copyTextFrom:
+    id: ${output.exchange.productDetailsQuantityText}
+
+- evalScript: ${output.confirmedMaxQty = parseInt(String(maestro.copiedText).trim(), 10)}
+- assertTrue: ${output.confirmedMaxQty === output.maxAvailable}
+
+- copyTextFrom:
+    text: ${output.exchange.productDetailsTotalValueText}
+    below: ${output.exchange.productDetailsTotalLabel}
+
+- evalScript: ${output.confirmedMaxTotal = output.exchange.parsePoints(String(maestro.copiedText))}
+- assertTrue: ${output.confirmedMaxTotal === (output.maxAvailable * output.unitCost)}
+
+# ==============================================================================
+# ETAPA D — Decremento, Recálculo e Ajuste para 2 Unidades
+# ==============================================================================
+
+# Caso 1: Disponibilidade máxima maior que 2 unidades -> decrementar até 2 unidades
+- runFlow:
+    when:
+      true: ${output.maxAvailable > 2}
+    commands:
+      - repeat:
+          times: 20
+          commands:
+            - runFlow:
+                when:
+                  true: ${output.confirmedMaxQty > 2}
+                commands:
+                  - evalScript: ${output.prevQty = output.confirmedMaxQty}
+                  - tapOn:
+                      id: ${output.exchange.productDetailsDecrementButton}
+                  - copyTextFrom:
+                      id: ${output.exchange.productDetailsQuantityText}
+                  - evalScript: ${output.confirmedMaxQty = parseInt(String(maestro.copiedText).trim(), 10)}
+                  - assertTrue: ${output.confirmedMaxQty === (output.prevQty - 1)}
+                  - copyTextFrom:
+                      text: ${output.exchange.productDetailsTotalValueText}
+                      below: ${output.exchange.productDetailsTotalLabel}
+                  - evalScript: ${output.decrementedTotal = output.exchange.parsePoints(String(maestro.copiedText))}
+                  - assertTrue: ${output.decrementedTotal === (output.confirmedMaxQty * output.unitCost)}
+
+# Caso 2: Disponibilidade máxima igual a 2 unidades -> decrementar para 1 e incrementar de volta para 2
+- runFlow:
+    when:
+      true: ${output.maxAvailable === 2}
+    commands:
+      - tapOn:
+          id: ${output.exchange.productDetailsDecrementButton}
+      - assertVisible:
+          id: ${output.exchange.productDetailsQuantityText}
+          text: ${output.exchange.productDetailsQuantityOne}
+      - copyTextFrom:
+          text: ${output.exchange.productDetailsTotalValueText}
+          below: ${output.exchange.productDetailsTotalLabel}
+      - evalScript: ${output.decToOneTotal = output.exchange.parsePoints(String(maestro.copiedText))}
+      - assertTrue: ${output.decToOneTotal === output.unitCost}
+      - tapOn:
+          id: ${output.exchange.productDetailsIncrementButton}
+      - assertVisible:
+          id: ${output.exchange.productDetailsQuantityText}
+          text: '^2$'
+      - copyTextFrom:
+          text: ${output.exchange.productDetailsTotalValueText}
+          below: ${output.exchange.productDetailsTotalLabel}
+      - evalScript: ${output.incBackToTwoTotal = output.exchange.parsePoints(String(maestro.copiedText))}
+      - assertTrue: ${output.incBackToTwoTotal === (2 * output.unitCost)}
+
+# Definição e cálculo da quantidade final (2 unidades), total esperado e saldo previsto
+- evalScript: ${output.finalQuantity = 2}
+- evalScript: ${output.expectedTotal = output.finalQuantity * output.unitCost}
+- evalScript: ${output.expectedBalance = output.initialBalance - output.expectedTotal}
+- assertTrue: ${typeof output.expectedTotal === 'number' && output.expectedTotal > 0}
+- assertTrue: ${typeof output.expectedBalance === 'number' && output.expectedBalance >= 0}
+
+# Validação do total recalculado na tela de detalhes para 2 unidades
+- copyTextFrom:
+    text: ${output.exchange.productDetailsTotalValueText}
+    below: ${output.exchange.productDetailsTotalLabel}
+
+- evalScript: ${output.finalDetailsTotal = output.exchange.parsePoints(String(maestro.copiedText))}
+- assertTrue: ${output.finalDetailsTotal === output.expectedTotal}
+
+# Acionamento do botão Resgatar na tela de detalhes
+- assertVisible:
+    id: ${output.exchange.productDetailsRedeemButton}
+
+- tapOn:
+    id: ${output.exchange.productDetailsRedeemButton}
+
+# ==============================================================================
+# ETAPA E — Modal de Confirmação do Resgate Múltiplo
+# ==============================================================================
+
+# Validação da exibição do modal de confirmação de resgate
+- extendedWaitUntil:
+    visible: ${output.exchange.confirmModalTitle}
+    timeout: 15000
+
+- assertVisible: ${output.exchange.confirmModalTitle}
+- assertVisible: ${output.exchange.confirmModalSummarySubtitle}
+
+# Validação da quantidade escolhida (2x) e do nome do produto no resumo
+- assertVisible:
+    id: ${output.exchange.confirmOrderItemQuantity}
+    text: '^2x$'
+
+- assertVisible:
+    id: ${output.exchange.confirmOrderItemTitle}
+    text: ${output.selectedCouponName}
+
+# Validação do custo unitário apresentado na linha do produto
+- copyTextFrom:
+    id: ${output.exchange.confirmOrderItemCost}
+
+- evalScript: ${output.confirmItemCost = output.exchange.parsePoints(String(maestro.copiedText))}
+- assertTrue: ${output.confirmItemCost === output.unitCost}
+
+# Validação do saldo previsto após o resgate
+- assertVisible: ${output.exchange.confirmBalanceAfterRedeemLabel}
+- assertVisible:
+    text: ${output.exchange.formatPointsPattern(output.expectedBalance)}
+
+# Validação de que o botão Confirmar está inicialmente desabilitado
+- assertVisible:
+    id: ${output.exchange.confirmRedeemButton}
+    enabled: false
+
+# Aceite do regulamento pelo checkbox e validação da habilitação do botão Confirmar
+- assertVisible:
+    id: ${output.exchange.confirmRegulationCheckbox}
+
+- tapOn:
+    id: ${output.exchange.confirmRegulationCheckbox}
+
+- extendedWaitUntil:
+    visible:
+      id: ${output.exchange.confirmRedeemButton}
+      enabled: true
+    timeout: 10000
+
+- assertVisible:
+    id: ${output.exchange.confirmRedeemButton}
+    enabled: true
+
+# Acionamento estritamente único do botão Confirmar (sem repetição automática)
+- tapOn:
+    id: ${output.exchange.confirmRedeemButton}
+    retryTapIfNoChange: false
+
+# ==============================================================================
+# ETAPA F — Confirmação de Sucesso do Resgate Múltiplo
+# ==============================================================================
+
+# Espera condicional pelo processamento e exibição da tela de sucesso (até 45s)
+- extendedWaitUntil:
+    visible:
+      id: ${output.exchange.successContainer}
+    timeout: 45000
+
+- assertVisible:
+    id: ${output.exchange.successContainer}
+
+# Validação dos títulos comprobatórios de sucesso
+- assertVisible: ${output.exchange.successTitlePronto}
+- assertVisible: ${output.exchange.successTitleConfirmed}
+
+# Validação da seção 'Seu resgate', quantidade (2x), identificação do cupom e custo unitário
+- assertVisible: ${output.exchange.successYourRedeemHeader}
+
+- assertVisible:
+    id: ${output.exchange.successOrderItemQuantity}
+    text: '^2x$'
+
+- assertVisible:
+    id: ${output.exchange.successOrderItemTitle}
+    text: ${output.selectedCouponName}
+
+- copyTextFrom:
+    id: ${output.exchange.successOrderItemValue}
+
+- evalScript: ${output.successItemUnitCost = output.exchange.parsePoints(String(maestro.copiedText))}
+- assertTrue: ${output.successItemUnitCost === output.unitCost}
+
+# Validação da seção 'Resgatou com', método Pontos e total efetivamente consumido por posicionamento relativo
+- assertVisible: ${output.exchange.successRedeemedWithHeader}
+- assertVisible: ${output.exchange.successPaymentMethodPoints}
+
+- copyTextFrom:
+    text: ${output.exchange.successPointsValueText}
+    below: ${output.exchange.successRedeemedWithHeader}
+    rightOf: ${output.exchange.successPaymentMethodPoints}
+
+- evalScript: ${output.successTotalCost = output.exchange.parsePoints(String(maestro.copiedText))}
+- assertTrue: ${output.successTotalCost === output.expectedTotal}
+
+# ==============================================================================
+# ETAPA G — Retorno à Home e Validação Obrigatória do Débito
+# ==============================================================================
+
+# Fechamento da tela de sucesso utilizando o botão X superior
+- assertVisible:
+    id: ${output.exchange.successCloseButton}
+
+- tapOn:
+    id: ${output.exchange.successCloseButton}
+
+# Espera condicional pelo carregamento e restauração efetiva da Home (até 45s)
+- extendedWaitUntil:
+    visible:
+      id: ${output.home.authenticatedIndicator}
+    timeout: 45000
+
+- assertVisible:
+    id: ${output.home.authenticatedIndicator}
+
+- extendedWaitUntil:
+    visible:
+      id: ${output.home.homePointsValueText}
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.home.homePointsValueText}
+
+# Captura dinâmica do saldo final efetivamente lido da Home
+- copyTextFrom:
+    id: ${output.home.homePointsValueText}
+
+- evalScript: ${output.finalBalanceRaw = String(maestro.copiedText)}
+- evalScript: ${output.finalBalance = output.exchange.parsePoints(output.finalBalanceRaw)}
+- assertTrue: ${typeof output.finalBalance === 'number' && !isNaN(output.finalBalance) && output.finalBalance >= 0}
+
+# Validação mandatória de débito: Saldo final = Saldo inicial - Total de pontos consumidos
+- assertTrue: ${output.finalBalance === output.expectedBalance}

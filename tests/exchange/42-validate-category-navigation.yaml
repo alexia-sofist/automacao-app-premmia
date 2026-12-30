@@ -1,0 +1,88 @@
+appId: com.brapp.work
+tags:
+  - exchange
+  - points
+  - requires-otp
+  - positive
+---
+# ==============================================================================
+# Cenário 42 — Carrossel Horizontal de Categorias em Trocar Pontos
+# Valida a apresentação e movimentação horizontal do carrossel inferior de categorias:
+# - Verificação de presença das categorias fixas comprovadas via hierarquia real.
+# - Execução de gesto de rolagem horizontal (swipe LEFT) restrito ao componente.
+# - Validação de alteração observável das categorias visíveis (ex: Compras Online visível).
+# - Gesto reverso (swipe RIGHT) para restauração do estado inicial.
+# - SALVAGUARDA MANDATÓRIA: Não clica nas categorias nem valida redirecionamentos.
+# - Confirmação do restabelecimento de Trocar Pontos e posterior retorno à Home.
+# ==============================================================================
+
+# Passo 1: Inicialização dos seletores nos Page Objects
+- runFlow: ../../subflows/load-pages.yaml
+
+# Passo 2: Validação mandatória de pré-requisito dos Page Objects carregados
+- assertTrue: ${typeof output.home !== 'undefined' && typeof output.exchange !== 'undefined'}
+
+# Passo 3: Navegação compartilhada da Home até a tela Trocar Pontos
+- runFlow:
+    file: ../../subflows/navigate-to-exchange.yaml
+
+# Passo 4: Validação da presença das categorias fixas comprovadas na interface real
+- extendedWaitUntil:
+    visible:
+      id: ${output.exchange.categoryCoupon}
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.exchange.categoryCoupon}
+
+- assertVisible:
+    id: ${output.exchange.categoryBrMania}
+
+- assertVisible:
+    id: ${output.exchange.categoryLubrax}
+
+- assertVisible:
+    id: ${output.exchange.categoryTravel}
+
+# Passo 5: Execução do gesto manual de rolagem horizontal restrito ao carrossel de categorias
+# Movimenta o carrossel para a esquerda a partir de elemento interno comprovado
+- swipe:
+    from:
+      id: ${output.exchange.categoryLubrax}
+    direction: LEFT
+    duration: 600
+
+# Passo 6: Validação da alteração observável das categorias visíveis
+# Confirma que a categoria 'Compras Online' no extremo direito torna-se plenamente visível
+- extendedWaitUntil:
+    visible:
+      id: ${output.exchange.categoryOnlineShopping}
+    timeout: 10000
+
+- assertVisible:
+    id: ${output.exchange.categoryOnlineShopping}
+
+# Passo 7: Gesto horizontal reverso para restauração da posição inicial do carrossel
+- swipe:
+    from:
+      id: ${output.exchange.categoryOnlineShopping}
+    direction: RIGHT
+    duration: 600
+
+# Passo 8: Confirmação da restauração da visibilidade da primeira categoria
+- extendedWaitUntil:
+    visible:
+      id: ${output.exchange.categoryCoupon}
+    timeout: 10000
+
+- assertVisible:
+    id: ${output.exchange.categoryCoupon}
+
+# Passo 9: Confirmação de permanência estável na tela Trocar Pontos sem redirecionamentos
+- assertVisible: ${output.exchange.exchangeTitle}
+- assertVisible:
+    id: ${output.exchange.pointsCard}
+
+# Passo 10: Retorno compartilhado para a Home autenticada
+- runFlow:
+    file: ../../subflows/return-to-home-from-exchange.yaml

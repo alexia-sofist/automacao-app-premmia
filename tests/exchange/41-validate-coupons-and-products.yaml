@@ -1,0 +1,55 @@
+appId: com.brapp.work
+tags:
+  - exchange
+  - points
+  - requires-otp
+  - positive
+---
+# ==============================================================================
+# Cenário 41 — Apresentação de Cupons e Produtos do Catálogo
+# Valida a estrutura essencial dos cards de ofertas no catálogo com seletores comprovados:
+# - Identificação do card de oferta em destaque.
+# - Presença do título da oferta (product-showcase-infos-title).
+# - Indicação da pontuação necessária em formato de pontos (product-showcase-redeem-label-text).
+# - Respeito à natureza dinâmica do catálogo sem fixar campanhas temporárias.
+# - Retorno consistente à Home autenticada.
+# ==============================================================================
+
+# Passo 1: Inicialização dos seletores nos Page Objects
+- runFlow: ../../subflows/load-pages.yaml
+
+# Passo 2: Validação mandatória de pré-requisito dos Page Objects carregados
+- assertTrue: ${typeof output.home !== 'undefined' && typeof output.exchange !== 'undefined'}
+
+# Passo 3: Navegação compartilhada da Home até a tela Trocar Pontos
+- runFlow:
+    file: ../../subflows/navigate-to-exchange.yaml
+
+# Passo 4: Validação do container do catálogo de ofertas
+- extendedWaitUntil:
+    visible:
+      id: ${output.exchange.carouselContainer}
+    timeout: 15000
+
+- assertVisible:
+    id: ${output.exchange.carouselContainer}
+
+# Passo 5: Validação da estrutura essencial do item representativo
+# Verifica título e formato padronizado de pontuação por IDs comprovados
+- assertVisible:
+    id: ${output.exchange.carouselItemTitle}
+
+- assertVisible:
+    id: ${output.exchange.carouselItemPoints}
+
+# Passo 6: Leitura e validação do formato de pontuação exibido
+- copyTextFrom:
+    id: ${output.exchange.carouselItemPoints}
+
+- evalScript: ${output.itemPointsRaw = String(maestro.copiedText).trim()}
+- assertTrue: ${output.itemPointsRaw.length > 0}
+- assertTrue: ${output.exchange.parsePoints(output.itemPointsRaw) !== null}
+
+# Passo 7: Retorno compartilhado para a Home autenticada
+- runFlow:
+    file: ../../subflows/return-to-home-from-exchange.yaml

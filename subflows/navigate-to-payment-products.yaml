@@ -1,0 +1,46 @@
+appId: com.brapp.work
+---
+# Navegação compartilhada da Home até os produtos da jornada manual.
+
+- runFlow:
+    when:
+      true: ${typeof output === 'undefined' || typeof output.home === 'undefined' || typeof output.payment === 'undefined'}
+    file: load-pages.yaml
+
+# Preparação da localização e captura do nome do estabelecimento.
+- runFlow:
+    file: configure-payment-location.yaml
+
+- assertVisible:
+    id: ${output.home.singleStationPayButton}
+    enabled: true
+
+- assertTrue: ${typeof output.expectedStationName === 'string' && output.expectedStationName.length > 0}
+
+# Acionamento do pagamento no card do posto único.
+- tapOn:
+    id: ${output.home.singleStationPayButton}
+
+# Aguardar um dos dois estados esperados.
+- extendedWaitUntil:
+    visible: ${output.payment.manualPaymentEntryTitle}
+    timeout: 20000
+
+# Selecionar Abastecimento somente quando o modal for apresentado.
+- runFlow:
+    when:
+      visible: ${output.payment.serviceSelectionTitle}
+    commands:
+      - assertVisible: ${output.payment.serviceSelectionTitle}
+      - assertVisible: ${output.payment.fuelServiceOption}
+      - tapOn: ${output.payment.fuelServiceOption}
+
+# Validar a chegada obrigatória à jornada manual reutilizando o subflow centralizado.
+- extendedWaitUntil:
+    visible: ${output.payment.selectFuelTitle}
+    timeout: 20000
+
+- runFlow:
+    file: validate-manual-products-ready.yaml
+    env:
+      RESUME_AT_PRODUCTS: 'false'
